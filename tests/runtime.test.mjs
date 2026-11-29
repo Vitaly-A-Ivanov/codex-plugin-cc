@@ -1070,6 +1070,24 @@ test("task logs reasoning summaries and assistant messages to the job log", () =
   assert.match(log, /Handled the requested task/);
 });
 
+test("task keeps the subagent name when its thread starts in the same chunk as the turn reply", () => {
+  const repo = makeTempDir();
+  const binDir = makeTempDir();
+  installFakeCodex(binDir, "with-subagent-same-chunk");
+  initGitRepo(repo);
+
+  const result = run("node", [SCRIPT, "task", "challenge the current design"], {
+    cwd: repo,
+    env: buildEnv(binDir)
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  const state = JSON.parse(fs.readFileSync(path.join(resolveStateDir(repo), "state.json"), "utf8"));
+  const log = fs.readFileSync(state.jobs[0].logFile, "utf8");
+  assert.match(log, /Starting subagent design-challenger via collaboration tool: wait\./);
+  assert.match(log, /Subagent design-challenger reasoning:/);
+});
+
 test("task logs subagent reasoning and messages with a subagent prefix", () => {
   const repo = makeTempDir();
   const binDir = makeTempDir();

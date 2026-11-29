@@ -113,8 +113,12 @@ function buildConfigReadResult() {
   }
 }
 
+let heldOutput = "";
+
 function send(message) {
-  process.stdout.write(JSON.stringify(message) + "\\n");
+  // "with-subagent-same-chunk" writes the turn/start reply and the next message in one chunk.
+  process.stdout.write(heldOutput + JSON.stringify(message) + "\\n");
+  heldOutput = "";
 }
 
 function nextThread(state, cwd, ephemeral) {
@@ -461,7 +465,11 @@ rl.on("line", (line) => {
 	          prompt
 	        };
 	        saveState(state);
-	        send({ id: message.id, result: { turn: buildTurn(turnId) } });
+	        if (BEHAVIOR === "with-subagent-same-chunk") {
+          heldOutput = JSON.stringify({ id: message.id, result: { turn: buildTurn(turnId) } }) + "\\n";
+        } else {
+          send({ id: message.id, result: { turn: buildTurn(turnId) } });
+        }
 
         if (BEHAVIOR === "exit-during-turn") {
           setTimeout(() => process.exit(1), 150);
@@ -478,6 +486,7 @@ rl.on("line", (line) => {
 
         if (
           BEHAVIOR === "with-subagent" ||
+          BEHAVIOR === "with-subagent-same-chunk" ||
           BEHAVIOR === "with-late-subagent-message" ||
           BEHAVIOR === "with-subagent-no-main-turn-completed"
         ) {

@@ -243,4 +243,11 @@ Results (29 Nov 2026):
   broker after an update was not exercised live; that path is covered by the unit tests only.
 
 All spec section 11 live checks have now run. Still open: the "no broker older than its idle time after a
-day of normal use" check, and the one flaky test seen once in five `npm test` runs (not identified).
+day of normal use" check.
+
+Flaky test, found and fixed: `task logs subagent reasoning and messages with a subagent prefix` failed in
+1 of 20 runs. When the `turn/start` reply and a subagent's `thread/started` arrived in one chunk, the
+plugin replayed the held-back `thread/started` through the turn check, which drops it because the
+subagent thread is not known yet, so logs showed `thr_2` instead of `design-challenger` (bug from the
+original plugin). The replay now handles `thread/started` and `thread/name/updated` like the live path.
+A new fake-Codex mode sends both in one chunk; its test failed 3 of 3 before the fix and passes after.
