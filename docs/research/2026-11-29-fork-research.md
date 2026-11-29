@@ -17,6 +17,14 @@ Date: 29 Nov 2026
 - **Already in this fork:** four of the listed bug fixes were confirmed to apply here (app-server
   disconnect, parallel state updates, Unicode line splitting, duplicate session settings). They were
   added on 29 Nov 2026 in commits `eab9311`, `692f275`, `bb4eee4` and `f64d097`.
+- **Ideas adopted the same day:** prompt text no longer read as flags (olaservo), `task --resume-id`
+  (dmlsrc), read-only applied on resume (bookingseo), model and effort shown (theaspirational),
+  `--no-browser` (idea from Dudeplayz), cancel reported only once Codex stopped (axisrow),
+  `/codex:review-plan` (jhsimms), two-step adversarial review (MikeTV) and `--worktree` jobs that commit
+  on their own branch and merge back into the checkout they started from (idea from peterdrier).
+- **Decided against:** capacity fallback to another model (the design rules out silent model fallback),
+  review-gate changes (the gate is off), separate thread commands, terminal and pane viewers, the job
+  scheduler, image generation, structured output, job digest, model catalogue and the socket path guard.
 
 ---
 
