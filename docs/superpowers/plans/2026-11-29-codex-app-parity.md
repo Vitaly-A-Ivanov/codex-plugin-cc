@@ -230,4 +230,10 @@ Results (29 Nov 2026):
   Claude reran the same test in the clone: "1 passed". The real FONT checkout was untouched. Codex
   reported sandbox denials, but they came from its own wrapper: the brief said "do not read .env files",
   so it shut out the tracked `.env.test`. Future briefs should name `.env` only, not every `.env*` file.
-- Not yet run: `--in-app` hand-off, `codex update`.
+- `--in-app` hand-off (go-ahead given; the user pressed Send): **pass**. `task --in-app` opened a new app
+  chat with the prompt and marker typed in (Full access, GPT-6.2 Sol High). The app chose the FONT folder,
+  and the user sent it there. The plugin matched the `Codex Desktop` chat by its marker, returned its final
+  message "IN-APP HANDOFF OK" with the `codex://threads/<id>` link, reported the app chat folder and warned
+  that it differed from `--cwd`. The app chat record agrees: `danger-full-access`, approval `never`,
+  `gpt-6.2-sol` `high`, no tool calls.
+- Not yet run: `codex update`.
