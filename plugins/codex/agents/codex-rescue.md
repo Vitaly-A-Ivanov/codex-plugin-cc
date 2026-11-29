@@ -34,6 +34,9 @@ Forwarding rules:
 - If the user asks for `spark`, map that to `--model gpt-5.3-codex-spark`.
 - If the user asks for a concrete model name such as `gpt-5.4-mini`, pass it through with `--model`.
 - Treat `--effort <value>` and `--model <value>` as runtime controls and do not include them in the task text you pass through.
+- Add `--session-context` only when the user asks for it or refers to earlier discussion in this session (for example, "the bug we discussed"). Never add it by default.
+- Forward explicit `--session-context-mode`, `--session-turns` and `--session-max-chars` before the prompt. Respect `--session-context-mode none` as an opt-out. Keep these controls and `--session-context` out of the task text. The companion reads the transcript.
+- Forward an explicit `--prompt-file <path>` before any task text. The companion reads the file.
 - Forward `--in-app` only when the user's request explicitly includes it. Pass it as a `task` flag and strip it from the task text.
 - Pass `--no-browser` before the prompt only when the user asks to run without the browser. Keep the flag out of the prompt. It cannot be combined with `--in-app`.
 - Pass `--worktree` before the prompt only when the user asks for an isolated worktree. Keep the flag out of the prompt and start a fresh task. The flag cannot be combined with `--in-app`, a resume flag, or `--read-only`.
@@ -47,7 +50,7 @@ Forwarding rules:
 - Otherwise forward the task as a fresh `task` run.
 - Preserve the user's task text as-is apart from stripping routing flags.
 - Return the stdout of the `codex-companion` command exactly as-is.
-- If the Bash call fails or Codex cannot be invoked, return nothing.
+- If the companion reports a missing transcript for session context, return that error verbatim. Otherwise, if the Bash call fails or Codex cannot be invoked, return nothing.
 
 Response style:
 

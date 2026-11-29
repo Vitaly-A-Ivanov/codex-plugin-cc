@@ -24,6 +24,7 @@ import {
     runAppServerReview,
     runAppServerTurn
   } from "./lib/codex.mjs";
+import { buildClaudeContextBrief, resolveSessionContextMode } from "./lib/claude-context-brief.mjs";
 import { resolveClaudeSessionPath } from "./lib/claude-session-transfer.mjs";
 import { listSupportedEfforts } from "./lib/efforts.mjs";
 import { readStdinIfPiped } from "./lib/fs.mjs";
@@ -90,7 +91,7 @@ function printUsage() {
       "  node scripts/codex-companion.mjs review [--wait|--background] [--no-browser] [--base <ref>] [--scope <auto|working-tree|branch>]",
       "  node scripts/codex-companion.mjs adversarial-review [--wait|--background] [--no-browser] [--base <ref>] [--scope <auto|working-tree|branch>] [--effort <level>] [focus text]",
       "  node scripts/codex-companion.mjs review-plan [--background|--wait] [--model <model>] [--effort <level>] [--no-browser] [--cwd <folder>] [path]",
-      "  node scripts/codex-companion.mjs task [--background] [--read-only] [--no-browser] [--worktree] [--in-app|--resume-last|--resume|--resume-id <thread-id>|--fresh] [--model <model|spark>] [--effort <level>] [prompt]",
+      "  node scripts/codex-companion.mjs task [--background] [--read-only] [--no-browser] [--worktree] [--in-app|--resume-last|--resume|--resume-id <thread-id>|--fresh] [--model <model|spark>] [--effort <level>] [--prompt-file <path>] [--session-context] [--session-context-mode <auto|summary|recent|full|none>] [--session-turns <count>] [--session-max-chars <count>] [prompt]",
       "  node scripts/codex-companion.mjs worktree <list|merge|discard> [job-id] [--force]",
       "  node scripts/codex-companion.mjs transfer [--source <claude-jsonl>] [--json]",
       "  node scripts/codex-companion.mjs status [job-id] [--all] [--json]",
@@ -521,8 +522,9 @@ async function executeTaskRun(request) {
   const workspaceRoot = resolveWorkspaceRoot(request.cwd);
   ensureCodexAvailable(request.cwd);
 
+  const taskPrompt = request.taskPrompt ?? request.prompt;
   const taskMetadata = buildTaskRunMetadata({
-    prompt: request.prompt,
+    prompt: taskPrompt,
     resuming: request.resumeLast || Boolean(request.resumeThreadId)
   });
 
@@ -565,7 +567,7 @@ async function executeTaskRun(request) {
     ...request,
     resumeThreadId,
     title: taskMetadata.title,
-    threadName: resumeThreadId ? null : buildPersistentTaskThreadName(request.prompt || DEFAULT_CONTINUE_PROMPT)
+    threadName: resumeThreadId ? null : buildPersistentTaskThreadName(taskPrompt || DEFAULT_CONTINUE_PROMPT)
   });
 }
 
@@ -911,9 +913,12 @@ async function handlePlanReview(argv) {
 
 async function handleTask(argv) {
   const { options, positionals, wantsHelp } = parseCommandInput(argv, {
-    valueOptions: ["model", "effort", "cwd", "prompt-file", "resume-id"],
+    valueOptions: [
+      "model", "effort", "cwd", "prompt-file", "resume-id",
+      "session-context-mode", "session-turns", "session-max-chars"
+    ],
     stopAtFirstPositional: true,
-    booleanOptions: ["json", "read-only", "write", "resume-last", "resume", "fresh", "background", "in-app", "no-browser", "worktree"],
+    booleanOptions: ["json", "read-only", "write", "resume-last", "resume", "fresh", "background", "in-app", "no-browser", "worktree", "session-context"],
     aliasMap: {
       m: "model"
     }
@@ -953,7 +958,7 @@ async function handleTask(argv) {
   const workspaceRoot = resolveCommandWorkspace(options);
   const model = normalizeRequestedModel(options.model);
   const effort = normalizeReasoningEffort(options.effort, model);
-  const prompt = readTaskPrompt(cwd, options, positionals);
+  const requestedPrompt = readTaskPrompt(cwd, options, positionals);
 
   const fresh = Boolean(options.fresh);
   if (resumeLast && fresh) {
@@ -965,7 +970,16 @@ async function handleTask(argv) {
 
   const readOnly = Boolean(options["read-only"]);
   const resuming = resumeLast || Boolean(resumeThreadId);
-  const taskMetadata = buildTaskRunMetadata({ prompt, resuming });
+  const brief = buildClaudeContextBrief(cwd, {
+    mode: resolveSessionContextMode(options, resuming),
+    recentTurns: options["session-turns"],
+    maxChars: options["session-max-chars"]
+  });
+  const taskPrompt = brief && !requestedPrompt.trim()
+    ? (resuming ? DEFAULT_CONTINUE_PROMPT : "Continue the most recent work described in the Claude Code handoff.")
+    : requestedPrompt;
+  const prompt = brief ? `${brief}\n\n---\n\n## Task\n\n${taskPrompt}` : taskPrompt;
+  const taskMetadata = buildTaskRunMetadata({ prompt: taskPrompt, resuming });
 
   if (options.background || inApp || options.worktree) {
     assertSubscriptionSignIn();
@@ -980,6 +994,7 @@ async function handleTask(argv) {
     model,
     effort,
     prompt,
+    ...(brief ? { taskPrompt } : {}),
     readOnly,
     noBrowser,
     resumeLast,

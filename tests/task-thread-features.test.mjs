@@ -373,3 +373,74 @@ test("review-plan errors before starting Codex when there is no default plan", (
   assert.match(result.stderr, /No Markdown plans found in .*docs[/\\]superpowers[/\\]plans/);
   assert.equal(fakeState(), null);
 });
+
+function setUpContext(t) {
+  const home = makeTempDir();
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const projects = path.join(home, ".claude", "projects");
+  fs.mkdirSync(projects, { recursive: true });
+  const source = path.join(projects, "session.jsonl");
+  const entry = (content, isCompactSummary = false) => ({
+    type: "user", isCompactSummary, message: { content }
+  });
+  fs.writeFileSync(source, [
+    entry("Earlier discussion"), entry("Compact summary", true), entry("Recent discussion")
+  ].map(JSON.stringify).join("\n"));
+  return setUp(t, undefined, {
+    env: { HOME: home, USERPROFILE: home, CODEX_COMPANION_TRANSCRIPT_PATH: source }
+  });
+}
+
+test("task adds the framed brief and preserves the text after the boolean flag", (t) => {
+  const { command, fakeState } = setUpContext(t);
+  const result = command("task", "--session-context fix the login --help");
+  assert.equal(result.status, 0, result.stderr);
+  const { prompt } = fakeState().lastTurnStart;
+  assert.match(prompt, /background from another agent/i);
+  assert.match(prompt, /the repository wins/i);
+  assert.match(prompt, /Compact summary[\s\S]+Recent discussion/);
+  assert.match(prompt, /## Task\n\nfix the login --help$/);
+});
+
+test("task narrows auto when resuming, while explicit summary mode still applies", (t) => {
+  const { command, fakeState } = setUpContext(t);
+  assert.equal(command("task", "start task").status, 0);
+  const { threadId } = fakeState().lastTurnStart;
+  for (const flags of [["--resume-last"], ["--resume-id", threadId]]) {
+    const result = command("task", ...flags, "--session-context", "follow up");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(fakeState().lastTurnStart.prompt, /Earlier discussion[\s\S]+Recent discussion/);
+    assert.doesNotMatch(fakeState().lastTurnStart.prompt, /Compact summary/);
+  }
+  const result = command("task", "--resume-id", threadId, "--session-context-mode", "summary", "follow up");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(fakeState().lastTurnStart.prompt, /Compact summary/);
+  assert.doesNotMatch(fakeState().lastTurnStart.prompt, /Recent discussion/);
+});
+
+test("background worktree task includes context and a prompt file", (t) => {
+  const { command, fakeState, repo } = setUpContext(t);
+  makeReviewableChange(repo);
+  fs.writeFileSync(path.join(repo, "prompt.txt"), "Task from file\n  preserve indentation\n");
+  const launch = command("task", "--background", "--json", "--worktree", "--session-context",
+    "--prompt-file", "prompt.txt");
+  assert.equal(launch.status, 0, launch.stderr);
+  const { jobId } = JSON.parse(launch.stdout);
+  const status = command("status", jobId, "--wait", "--json", "--poll-interval-ms", "50", "--timeout-ms", "10000");
+  assert.equal(status.status, 0, status.stderr);
+  assert.equal(JSON.parse(status.stdout).job.status, "completed");
+  const { prompt } = fakeState().lastTurnStart;
+  assert.match(prompt, /isolated Git worktree[\s\S]+Compact summary[\s\S]+Branch: main/);
+  assert.match(prompt, /## Task\n\nTask from file\n  preserve indentation$/);
+});
+
+test("session context requires a transcript unless explicitly disabled", (t) => {
+  const { command, fakeState } = setUp(t);
+  const missing = command("task", "--session-context", "fix the login");
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /CODEX_COMPANION_TRANSCRIPT_PATH/);
+  assert.equal(fakeState(), null);
+  const disabled = command("task", "--session-context", "--session-context-mode", "none", "fix the login");
+  assert.equal(disabled.status, 0, disabled.stderr);
+  assert.equal(fakeState().lastTurnStart.prompt, "fix the login");
+});

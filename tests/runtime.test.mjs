@@ -1501,10 +1501,12 @@ test("status marks a job with an exited worker as failed and keeps its ID and lo
   assert.equal(readJobFile(resolveJobFile(repo, id)).status, "failed");
 });
 
-for (const { name, flags, prompt } of [
+for (const { name, flags, prompt, context } of [
   { name: "opens and tracks a Desktop chat without --background", flags: [], prompt: "x" },
   { name: "opens and tracks a Desktop chat with --background", flags: ["--background"], prompt: "x" },
-  { name: "opens a Desktop chat with a private handoff file for a 20 KB prompt", flags: [], prompt: "& ".repeat(10240) }
+  { name: "opens a Desktop chat with a private handoff file for a 20 KB prompt", flags: [], prompt: "& ".repeat(10240) },
+  { name: "uses a private handoff file for long Claude context", flags: ["--session-context"],
+    prompt: "fix the login", context: "Earlier work ".repeat(600) + " API_TOKEN=fixture-token" }
 ]) {
   test(`task --in-app ${name}`, {
     skip: process.platform === "win32"
@@ -1533,6 +1535,14 @@ const records = [
 fs.writeFileSync(${JSON.stringify(sessionFile)}, records.map((record) => JSON.stringify(record)).join("\\n") + "\\n");
 `);
     env.CODEX_COMPANION_OPEN_COMMAND = openCommand;
+    if (context) {
+      const project = path.join(env.HOME, ".claude", "projects", "test");
+      fs.mkdirSync(project, { recursive: true });
+      env.CODEX_COMPANION_TRANSCRIPT_PATH = path.join(project, "transcript.jsonl");
+      fs.writeFileSync(env.CODEX_COMPANION_TRANSCRIPT_PATH, JSON.stringify({
+        type: "user", message: { content: context }
+      }));
+    }
     const cli = (command, ...args) => run("node", [SCRIPT, command, "--cwd", cwd, ...args], { cwd: binDir, env });
 
     const launched = cli("task", "--in-app", ...flags, "--json", prompt);
@@ -1556,7 +1566,15 @@ fs.writeFileSync(${JSON.stringify(sessionFile)}, records.map((record) => JSON.st
       const promptFile = path.join(handoffDir, `${jobId}.md`);
       assert.ok(args[0].length < 6000, "The handoff link must fit in 6000 characters.");
       assert.equal(linkPrompt, `Read and follow ${promptFile}\n\n${marker}`);
-      assert.ok(fs.readFileSync(promptFile, "utf8") === prompt, "The handoff file must contain the whole prompt.");
+      const handoff = fs.readFileSync(promptFile, "utf8");
+      if (context) {
+        assert.match(handoff, /background from another agent/);
+        assert.ok(handoff.includes(context.replace("fixture-token", "[redacted]")));
+        assert.doesNotMatch(handoff, /fixture-token/);
+        assert.ok(handoff.endsWith(prompt));
+      } else {
+        assert.equal(handoff, prompt, "The handoff file must contain the whole prompt.");
+      }
       assert.equal(fs.statSync(handoffDir).mode & 0o777, 0o700);
       assert.equal(fs.statSync(promptFile).mode & 0o777, 0o600);
     }

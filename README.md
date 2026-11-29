@@ -196,6 +196,24 @@ Ask Codex to redesign the database connection to be more resilient.
 - if you say `spark`, the plugin maps that to `gpt-5.3-codex-spark`
 - follow-up rescue requests can continue the latest Codex task in the repo
 
+#### Include Claude session context
+
+Use `/codex:rescue --session-context fix the login` or pass the same flag to the companion's `task` command. The rescue agent also includes context when the request refers to earlier discussion in this session. You can omit the task text to continue from the brief.
+
+The companion reads the active session transcript from `CODEX_COMPANION_TRANSCRIPT_PATH` under `~/.claude/projects`. It sends conversation text with secret-looking values redacted, along with the branch and uncommitted filenames. Tool calls and results, thinking, sidechains, system reminders, and Git diffs are excluded.
+
+Use `--session-context-mode` before the task text to choose what to include.
+
+| Mode | What Codex receives |
+| --- | --- |
+| `auto` | The latest compact summary and the turns since it, or recent turns if there is no summary. With a resume flag, uses `recent`. |
+| `summary` | The latest compact summary. |
+| `recent` | Recent turns. |
+| `full` | Conversation turns without the turn cap, still subject to the character cap. |
+| `none` | No brief. |
+
+The defaults are `--session-turns 30` and `--session-max-chars 49152`. The brief drops older turns first and reports how many were omitted. Session context works with background tasks, isolated worktrees, prompt files, and app handoffs.
+
 ### `/codex:worktree`
 
 ```text

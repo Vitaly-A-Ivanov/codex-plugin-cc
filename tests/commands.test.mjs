@@ -281,3 +281,14 @@ test("reviewer agent launches one read-only review and forwards the output", () 
   assert.match(read("skills/codex-cli-runtime/SKILL.md"), /codex:codex-reviewer/);
   assert.match(fs.readFileSync(path.join(ROOT, "README.md"), "utf8"), /subagent_type: "codex:codex-reviewer"/);
 });
+
+test("rescue forwards context flags and the agent only opts in on request or a reference to this session", () => {
+  const command = read("commands/rescue.md");
+  const agent = read("agents/codex-rescue.md");
+  for (const flag of ["session-context", "session-context-mode", "session-turns", "session-max-chars"]) {
+    assert.ok(command.includes(`--${flag}`), flag);
+    assert.ok(agent.includes(`--${flag}`), flag);
+  }
+  assert.match(agent, /Add `--session-context` only when the user asks for it or refers to earlier discussion in this session/i);
+  assert.match(agent, /Never add it by default/i);
+});

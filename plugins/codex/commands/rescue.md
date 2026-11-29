@@ -1,6 +1,6 @@
 ---
 description: Delegate investigation, an explicit fix request, or follow-up rescue work to the Codex rescue subagent
-argument-hint: "[--background|--wait] [--no-browser] [--worktree] [--resume|--fresh|--resume-id <thread-id>] [--in-app] [--model <model|spark>] [--effort <low|medium|high|xhigh|max|ultra>] [what Codex should investigate, solve, or continue]"
+argument-hint: "[--background|--wait] [--no-browser] [--worktree] [--resume|--fresh|--resume-id <thread-id>] [--in-app] [--prompt-file <path>] [--session-context] [--session-context-mode <auto|summary|recent|full|none>] [--session-turns <count>] [--session-max-chars <count>] [--model <model|spark>] [--effort <low|medium|high|xhigh|max|ultra>] [what Codex should investigate, solve, or continue]"
 allowed-tools: Bash(node:*), AskUserQuestion, Agent
 ---
 
@@ -19,6 +19,8 @@ Execution mode:
 - `--background` and `--wait` are execution flags for Claude Code. Do not forward them to `task`, and do not treat them as part of the natural-language task text.
 - `--model` and `--effort` are runtime-selection flags for CLI tasks. The subagent omits them when forwarding `--in-app` and keeps them out of the natural-language task text.
 - Forward `--no-browser` to the subagent only when the user asks to run without the browser. It cannot be combined with `--in-app`.
+- Pass an explicit `--prompt-file <path>` through to the subagent.
+- Forward `--session-context`, `--session-context-mode`, `--session-turns` and `--session-max-chars` to the subagent as runtime flags before the task text.
 - Forward `--in-app` only when the user's request explicitly includes it. Pass it through to the subagent as a flag for opening a new chat in the Codex app and skip the prompt to resume a previous chat.
 - Forward `--worktree` to the subagent only when the user asks for an isolated worktree. Start a new task and skip the prompt to resume a previous chat. It cannot be combined with `--in-app`, a resume flag, or `--read-only`.
 - If the request includes `--resume`, do not ask whether to continue. The user already chose.
@@ -50,4 +52,4 @@ Operating rules:
 - Leave the model unset unless the user explicitly asks for one. If they ask for `spark`, map it to `gpt-5.3-codex-spark`.
 - Leave `--resume` and `--fresh` in the forwarded request. The subagent handles that routing when it builds the `task` command.
 - If the helper reports that Codex is missing or unauthenticated, stop and tell the user to run `/codex:setup`.
-- If the user did not supply a request, ask what Codex should investigate or fix.
+- If the user supplied neither a task nor a request to continue or use session context, ask what Codex should investigate or fix.

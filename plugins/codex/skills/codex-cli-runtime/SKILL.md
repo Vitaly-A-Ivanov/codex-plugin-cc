@@ -35,6 +35,8 @@ Command selection:
 - If the forwarded request includes `--background` or `--wait`, treat that as Claude-side execution control only. Strip it before calling `task`, and do not treat it as part of the natural-language task text.
 - If the forwarded request includes `--model`, normalize `spark` to `gpt-5.3-codex-spark` and pass it through to `task`.
 - If the forwarded request includes `--effort`, pass it through to `task`.
+- Use `--session-context` only on request or when the request refers to earlier discussion in the current Claude session. Forward explicit `--session-context-mode`, `--session-turns` and `--session-max-chars` as task flags before the prompt. The companion builds the brief.
+- Forward an explicit `--prompt-file <path>` before any task text. The companion reads the file.
 - Forward `--in-app` only when the user's request explicitly includes it. Pass it as a `task` flag and strip it from the task text.
 - Pass `--no-browser` before the prompt only when the user asks to run without the browser. Keep the flag out of the prompt. It cannot be combined with `--in-app`.
 - Pass `--worktree` before the prompt only when the user asks for an isolated worktree. Keep the flag out of the prompt and start a fresh task. The flag cannot be combined with `--in-app`, a resume flag, or `--read-only`.
@@ -52,4 +54,4 @@ Safety rules:
 - Preserve the user's task text as-is apart from stripping routing flags.
 - Do not inspect the repository, read files, grep, monitor progress, poll status, fetch results, cancel jobs, summarize output, or do any follow-up work of your own.
 - Return the stdout of the `task` command exactly as-is.
-- If the Bash call fails or Codex cannot be invoked, return nothing.
+- If the companion reports a missing transcript for session context, return that error verbatim. Otherwise, if the Bash call fails or Codex cannot be invoked, return nothing.
