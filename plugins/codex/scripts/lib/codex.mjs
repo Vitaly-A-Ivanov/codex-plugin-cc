@@ -774,8 +774,31 @@ async function startThread(client, cwd, options = {}) {
   return response;
 }
 
+const SANDBOX_POLICY_TYPES = {
+  "read-only": "readOnly",
+  "workspace-write": "workspaceWrite",
+  "danger-full-access": "dangerFullAccess"
+};
+
 async function resumeThread(client, threadId, cwd, options = {}) {
-  return client.request("thread/resume", buildResumeParams(threadId, cwd, options));
+  const params = buildResumeParams(threadId, cwd, options);
+  const response = await client.request("thread/resume", params);
+  const requested = params.sandbox;
+  const actual = response.sandbox?.type;
+  if (requested == null || actual == null || actual === SANDBOX_POLICY_TYPES[requested]) {
+    return response;
+  }
+
+  // A loaded thread keeps its sandbox until the app-server unloads it.
+  await client.request("thread/unsubscribe", { threadId });
+  const reloaded = await client.request("thread/resume", params);
+  const reloadedType = reloaded.sandbox?.type;
+  if (reloadedType != null && reloadedType !== SANDBOX_POLICY_TYPES[requested]) {
+    throw new Error(
+      `Codex kept thread ${threadId} in ${reloadedType} mode instead of ${requested}. Start a new thread with --fresh.`
+    );
+  }
+  return reloaded;
 }
 
 function buildResultStatus(turnState) {

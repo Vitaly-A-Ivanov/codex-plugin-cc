@@ -325,7 +325,10 @@ rl.on("line", (line) => {
         }
         state.lastThreadStartParams = message.params;
         const thread = nextThread(state, message.params.cwd, message.params.ephemeral);
-        send({ id: message.id, result: { thread: buildThread(thread), model: message.params.model || "gpt-5.4", modelProvider: "openai", serviceTier: null, cwd: thread.cwd, approvalPolicy: "never", sandbox: { type: "readOnly", access: { type: "fullAccess" }, networkAccess: false }, reasoningEffort: null } });
+        const sandbox = ["loaded-sandbox", "sticky-sandbox"].includes(BEHAVIOR)
+          ? { type: "workspaceWrite" }
+          : { type: "readOnly", access: { type: "fullAccess" }, networkAccess: false };
+        send({ id: message.id, result: { thread: buildThread(thread), model: message.params.model || "gpt-5.4", modelProvider: "openai", serviceTier: null, cwd: thread.cwd, approvalPolicy: "never", sandbox, reasoningEffort: null } });
         send({ method: "thread/started", params: { thread: { id: thread.id } } });
         break;
       }
@@ -359,8 +362,25 @@ rl.on("line", (line) => {
         const thread = ensureThread(state, message.params.threadId);
         thread.updatedAt = now();
         state.lastThreadResumeParams = message.params;
+        state.threadResumes = (state.threadResumes || 0) + 1;
+        const usesOldSandbox = BEHAVIOR === "sticky-sandbox" ||
+          (BEHAVIOR === "loaded-sandbox" && state.lastUnsubscribedThreadId !== thread.id);
+        const sandbox = BEHAVIOR === "missing-sandbox" ? {} : {
+          sandbox: usesOldSandbox
+            ? { type: "workspaceWrite" }
+            : { type: "readOnly", access: { type: "fullAccess" }, networkAccess: false }
+        };
+        state.lastResumedSandbox = sandbox.sandbox?.type ?? null;
         saveState(state);
-        send({ id: message.id, result: { thread: buildThread(thread), model: message.params.model || "gpt-5.4", modelProvider: "openai", serviceTier: null, cwd: thread.cwd, approvalPolicy: "never", sandbox: { type: "readOnly", access: { type: "fullAccess" }, networkAccess: false }, reasoningEffort: null } });
+        send({ id: message.id, result: { thread: buildThread(thread), model: message.params.model || "gpt-5.4", modelProvider: "openai", serviceTier: null, cwd: thread.cwd, approvalPolicy: "never", ...sandbox, reasoningEffort: null } });
+        break;
+      }
+
+      case "thread/unsubscribe": {
+        state.threadUnsubscribes = (state.threadUnsubscribes || 0) + 1;
+        state.lastUnsubscribedThreadId = message.params.threadId;
+        saveState(state);
+        send({ id: message.id, result: { status: "unsubscribed" } });
         break;
       }
 

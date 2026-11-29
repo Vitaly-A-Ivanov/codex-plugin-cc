@@ -130,3 +130,36 @@ test("task refuses to resume a thread another job in the repo is using", (t) => 
     assert.equal(fakeState().lastThreadResumeParams, undefined);
   }
 });
+
+for (const { behavior, flags, resumes, unsubscribes, fails } of [
+  { behavior: "loaded-sandbox", flags: ["--read-only"], resumes: 2, unsubscribes: 1 },
+  { behavior: "loaded-sandbox", flags: [], resumes: 1, unsubscribes: 0 },
+  { behavior: "sticky-sandbox", flags: ["--read-only"], resumes: 2, unsubscribes: 1, fails: true },
+  { behavior: "missing-sandbox", flags: ["--read-only"], resumes: 1, unsubscribes: 0 }
+]) {
+  test(`resume handles ${behavior} with ${flags.join(" ") || "config defaults"}`, (t) => {
+    const { command, fakeState } = setUp(t, behavior);
+    const start = command("task", "initial task");
+    assert.equal(start.status, 0, start.stderr);
+    const before = fakeState();
+    const result = command("task", "--resume-last", ...flags, "follow-up task");
+    if (fails) {
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /workspaceWrite.*read-only.*--fresh/);
+    } else {
+      assert.equal(result.status, 0, result.stderr);
+    }
+
+    const state = fakeState();
+    assert.equal(state.appServerStarts, before.appServerStarts);
+    assert.equal(state.threadResumes, resumes);
+    assert.equal(state.threadUnsubscribes ?? 0, unsubscribes);
+    assert.equal(state.lastThreadResumeParams.sandbox, flags.length ? "read-only" : null);
+    const expectedSandbox = behavior === "missing-sandbox" ? null : fails || !flags.length ? "workspaceWrite" : "readOnly";
+    assert.equal(state.lastResumedSandbox, expectedSandbox);
+    if (unsubscribes) {
+      assert.equal(state.lastUnsubscribedThreadId, before.lastTurnStart.threadId);
+    }
+    assert.equal(state.lastTurnStart.prompt, fails ? "initial task" : "follow-up task");
+  });
+}
