@@ -251,3 +251,34 @@ plugin replayed the held-back `thread/started` through the turn check, which dro
 subagent thread is not known yet, so logs showed `thr_2` instead of `design-challenger` (bug from the
 original plugin). The replay now handles `thread/started` and `thread/name/updated` like the live path.
 A new fake-Codex mode sends both in one chunk; its test failed 3 of 3 before the fix and passes after.
+
+## Live checks of the later features (29 Nov 2026, after `b20b1e9`)
+
+Run against the real Codex (0.172.0, GPT-6.2 Sol, effort medium, `--no-browser` unless noted) in a
+throwaway git repo, with isolated plugin state, made-up Claude session IDs and a 3-minute broker idle time.
+
+- `--worktree` job: **pass**. Codex fixed a seeded bug, added a test and committed `Fix mean()` on
+  `codex/<job>` in `.worktrees/codex-<job>`; the main checkout stayed clean. `worktree list` showed the job,
+  its merge target `main` and 1 commit ahead. `worktree merge` fast-forwarded `main`, removed the worktree
+  and branch, and the tests passed. A second job was removed with `worktree discard`; its commit was gone.
+- Result line: **pass**. Shows `Model: gpt-6.2-sol (effort medium)` when medium was requested (the bug fixed
+  in `2e3d420`).
+- `--resume-id` with `--read-only`: **pass**. The resumed chat remembered a code word from the first job;
+  its write attempt was blocked and no file appeared. The chat record shows turn 1 `danger-full-access` and
+  turn 2 `read-only`.
+- `/codex:review-plan`: **pass**. Picked the newest plan without a path, ran read-only, and found real
+  problems (numbers sorted as text, no rule for even-length input, in-place sort).
+- Two-step adversarial review: **pass**. The progress log shows an investigation turn, then a verdict turn
+  returning structured JSON (`needs-attention`, the sort bug). Review chats are not saved to disk by design,
+  so the chat record could not be read; reviews print no session ID line.
+- `/codex:cancel`: **pass**. Reported cancelled only after Codex confirmed the interrupt (`turn_aborted:
+  interrupted`, no answer). Codex itself left the shell command it had started running for about 70 s
+  before cleaning it up; that is Codex app-server behaviour, not the plugin.
+- SessionEnd with a background job: **pass**. The hook left the busy broker running; the background job of
+  the ended session finished (`SURVIVED`) and its result was readable from another session.
+- Broker frees finished chats (#707): the broker change is harmless, but its premise does not hold for
+  Codex 0.172.0. A direct app-server test showed `thread/unsubscribe` keeps the chat's Playwright process,
+  and three chats in a row share one Playwright process, so nothing piles up per chat. The one process per
+  broker ended when the idle test broker shut itself down, which also removed its files.
+- Not run live: the 120 s request timeout and settling on a terminal error (they need an unresponsive or
+  failing Codex); covered by fake-Codex tests only.
