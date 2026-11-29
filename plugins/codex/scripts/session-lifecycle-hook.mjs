@@ -14,12 +14,11 @@ import {
   teardownBrokerSession
 } from "./lib/broker-lifecycle.mjs";
 import { isRunningBrokerJob } from "./lib/broker-activity.mjs";
-import { listJobs, resolveStateFile, updateState } from "./lib/state.mjs";
+import { HOST_PLUGIN_DATA_ENV, listJobs, PLUGIN_DATA_ENV, resolveStateFile, updateState } from "./lib/state.mjs";
 import { TRANSCRIPT_PATH_ENV } from "./lib/claude-session-transfer.mjs";
 import { resolveWorkspaceRoot } from "./lib/workspace.mjs";
 
 import { isBackgroundJob, SESSION_ID_ENV } from "./lib/tracked-jobs.mjs";
-const PLUGIN_DATA_ENV = "CLAUDE_PLUGIN_DATA";
 
 function readHookInput() {
   const raw = fs.readFileSync(0, "utf8").trim();
@@ -33,7 +32,7 @@ function shellEscape(value) {
   return `'${String(value).replace(/'/g, `'\"'\"'`)}'`;
 }
 
-function updateEnvFile(values) {
+function updateEnvFile(values, legacyExport) {
   const envFile = process.env.CLAUDE_ENV_FILE;
   if (!envFile) {
     return;
@@ -49,7 +48,8 @@ function updateEnvFile(values) {
     name,
     value == null || value === "" ? null : `export ${name}=${shellEscape(value)}\n`
   ]));
-  const lines = current.split(/(?<=\n)/);
+  // The session file is shared. Only remove the old export matching this plugin's data path.
+  const lines = current.split(/(?<=\n)/).filter((line) => line.replace(/\r?\n$/, "") !== legacyExport);
   const seen = new Set();
   // Keep the last assignment when the hook has no new value for a setting.
   for (let index = lines.length - 1; index >= 0; index -= 1) {
@@ -98,11 +98,12 @@ function cleanupSessionJobs(cwd, sessionId) {
 }
 
 function handleSessionStart(input) {
+  const pluginDataDir = process.env[HOST_PLUGIN_DATA_ENV];
   updateEnvFile([
     [SESSION_ID_ENV, input.session_id],
     [TRANSCRIPT_PATH_ENV, input.transcript_path],
-    [PLUGIN_DATA_ENV, process.env[PLUGIN_DATA_ENV]]
-  ]);
+    [PLUGIN_DATA_ENV, pluginDataDir]
+  ], pluginDataDir ? `export ${HOST_PLUGIN_DATA_ENV}=${shellEscape(pluginDataDir)}` : null);
 }
 
 async function handleSessionEnd(input) {

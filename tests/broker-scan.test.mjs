@@ -56,8 +56,12 @@ test("setup checks both plugin state folders for live workers before stopping st
   const officialCwd = path.join(root, "official-job");
   const orphanedCwd = path.join(root, "orphaned-job");
   for (const cwd of [localCwd, officialCwd, orphanedCwd]) fs.mkdirSync(cwd);
-  const localStateDir = resolveStateDir(localCwd);
-  const orphanedStateDir = resolveStateDir(orphanedCwd);
+  const scopedData = path.join(root, "codex-data");
+  const localStateDir = path.join(scopedData, "state", path.basename(resolveStateDir(localCwd)));
+  const orphanedStateDir = path.join(scopedData, "state", path.basename(resolveStateDir(orphanedCwd)));
+  process.env.CODEX_COMPANION_PLUGIN_DATA = scopedData;
+  process.env.CLAUDE_PLUGIN_DATA = path.join(root, "sibling-data");
+  t.after(() => clearClaudeSessionEnv(process.env));
   t.after(() => {
     fs.rmSync(localStateDir, { recursive: true, force: true });
     fs.rmSync(orphanedStateDir, { recursive: true, force: true });

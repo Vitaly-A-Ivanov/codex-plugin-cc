@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 
 export function clearClaudeSessionEnv(env) {
   delete env.CLAUDE_PLUGIN_DATA;
+  delete env.CODEX_COMPANION_PLUGIN_DATA;
   delete env.CODEX_COMPANION_SESSION_ID;
   delete env.CODEX_COMPANION_TRANSCRIPT_PATH;
   delete env.CODEX_COMPANION_APP_SERVER_ENDPOINT;

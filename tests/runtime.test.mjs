@@ -151,6 +151,30 @@ for (const configured of [false, true]) {
   });
 }
 
+test("setup reads and writes state under the Codex plugin data directory", () => {
+  const workspace = makeTempDir();
+  const binDir = makeTempDir();
+  installFakeCodex(binDir);
+  const pluginData = path.join(binDir, "codex-data");
+  const siblingData = path.join(binDir, "sibling-data");
+  const env = {
+    ...buildEnv(binDir),
+    CODEX_COMPANION_PLUGIN_DATA: pluginData,
+    CLAUDE_PLUGIN_DATA: siblingData
+  };
+  const setup = (...args) => run("node", [SCRIPT, "setup", "--json", ...args], { cwd: workspace, env });
+
+  const enabled = setup("--enable-review-gate");
+  assert.equal(enabled.status, 0, enabled.stderr);
+  const statePath = path.join(pluginData, "state", path.basename(resolveStateDir(workspace)), "state.json");
+  assert.equal(JSON.parse(fs.readFileSync(statePath, "utf8")).config.stopReviewGate, true);
+  assert.equal(fs.existsSync(siblingData), false);
+
+  const report = setup();
+  assert.equal(report.status, 0, report.stderr);
+  assert.equal(JSON.parse(report.stdout).reviewGateEnabled, true);
+});
+
 test("setup saves browser settings under HOME for tasks even with CLAUDE_PLUGIN_DATA set", () => {
   const binDir = makeTempDir();
   installFakeCodex(binDir);
@@ -1060,7 +1084,7 @@ test("session start hook exports the Claude session id, transcript path, and plu
   assert.equal(result.status, 0, result.stderr);
   assert.equal(
     fs.readFileSync(envFile, "utf8"),
-    `export CODEX_COMPANION_SESSION_ID='sess-current'\nexport CODEX_COMPANION_TRANSCRIPT_PATH='${transcriptPath}'\nexport CLAUDE_PLUGIN_DATA='${pluginDataDir}'\n`
+    `export CODEX_COMPANION_SESSION_ID='sess-current'\nexport CODEX_COMPANION_TRANSCRIPT_PATH='${transcriptPath}'\nexport CODEX_COMPANION_PLUGIN_DATA='${pluginDataDir}'\n`
   );
 });
 
@@ -1068,10 +1092,13 @@ test("repeated session starts replace managed exports and preserve unrelated lin
   const repo = makeTempDir();
   const envFile = path.join(repo, "claude-env.sh");
   const unrelated = "# Keep this comment and the blank line.\r\n\r\nexport OTHER='one'\r\nexport OTHER='two'\r\n";
-  fs.writeFileSync(envFile,
-    "export CODEX_COMPANION_SESSION_ID='old-one'\n" + unrelated +
-    "export CODEX_COMPANION_SESSION_ID='old-two'\n");
   const first = { id: "first", transcript: path.join(repo, "first.jsonl"), data: makeTempDir() };
+  const siblingExport = "export CLAUDE_PLUGIN_DATA='/sibling/data'\r\n";
+  fs.writeFileSync(envFile,
+    "export CODEX_COMPANION_SESSION_ID='old-one'\n" + unrelated + siblingExport +
+    `export CLAUDE_PLUGIN_DATA='${first.data}'\n` +
+    "export CODEX_COMPANION_PLUGIN_DATA='old-data'\n" +
+    "export CODEX_COMPANION_SESSION_ID='old-two'\n");
   const latest = { id: "latest", transcript: path.join(repo, "latest.jsonl"), data: makeTempDir() };
 
   for (const { id, transcript, data } of [first, latest]) {
@@ -1084,11 +1111,12 @@ test("repeated session starts replace managed exports and preserve unrelated lin
   }
 
   const contents = fs.readFileSync(envFile, "utf8");
-  assert.ok(contents.includes(unrelated));
+  assert.ok(contents.includes(unrelated + siblingExport));
+  assert.deepEqual(contents.match(/^export CLAUDE_PLUGIN_DATA=.*$/gm), [siblingExport.trim()]);
   for (const [name, value] of [
     ["CODEX_COMPANION_SESSION_ID", latest.id],
     ["CODEX_COMPANION_TRANSCRIPT_PATH", latest.transcript],
-    ["CLAUDE_PLUGIN_DATA", latest.data]
+    ["CODEX_COMPANION_PLUGIN_DATA", latest.data]
   ]) {
     const prefix = `export ${name}=`;
     assert.deepEqual(contents.split(/\r?\n/).filter((line) => line.startsWith(prefix)), [`${prefix}'${value}'`]);
