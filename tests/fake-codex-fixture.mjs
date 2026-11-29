@@ -471,17 +471,29 @@ rl.on("line", (line) => {
           send({ id: message.id, result: { turn: buildTurn(turnId) } });
         }
 
-        if (BEHAVIOR === "exit-during-turn") {
-          setTimeout(() => process.exit(1), 150);
-          break;
-        }
-
         let payload = message.params.outputSchema && message.params.outputSchema.properties && message.params.outputSchema.properties.verdict
           ? structuredReviewPayload(prompt)
           : taskPayload(prompt, thread.name && thread.name.startsWith("Codex Companion Task") && prompt.includes("Continue from the current thread state"));
         if (BEHAVIOR === "echo-browser-token") {
           const browser = state.lastThreadStartParams.config?.["mcp_servers.playwright"];
           payload += "\\nBrowser diagnostic: " + (browser?.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN ?? "unconfigured");
+        }
+
+        if (BEHAVIOR === "exit-during-turn" || BEHAVIOR === "exit-after-final-answer") {
+          if (BEHAVIOR === "exit-after-final-answer") {
+            send({
+              method: "item/completed",
+              params: {
+                threadId: thread.id,
+                turnId,
+                item: { type: "agentMessage", id: "msg_" + turnId, text: payload, phase: "final_answer" }
+              }
+            });
+            process.stdout.write("", () => process.exit(0));
+          } else {
+            setTimeout(() => process.exit(1), 150);
+          }
+          break;
         }
 
         if (

@@ -1,7 +1,8 @@
 import fs from "node:fs";
 
 import { getSessionRuntimeStatus } from "./codex.mjs";
-import { getConfig, listJobs, readJobFile, resolveJobFile } from "./state.mjs";
+import { getProcessLiveness } from "./process.mjs";
+import { getConfig, listJobs, readJobFile, resolveJobFile, upsertJob, writeJobFile } from "./state.mjs";
 import { SESSION_ID_ENV } from "./tracked-jobs.mjs";
 import { resolveWorkspaceRoot } from "./workspace.mjs";
 
@@ -188,6 +189,31 @@ export function readStoredJob(workspaceRoot, jobId) {
   return readJobFile(jobFile);
 }
 
+function settleExitedWorker(workspaceRoot, job) {
+  if ((job.status !== "queued" && job.status !== "running") || getProcessLiveness(job.pid) !== false) {
+    return job;
+  }
+  const stored = readStoredJob(workspaceRoot, job.id);
+  if (stored?.status === "completed" || stored?.status === "failed" || stored?.status === "cancelled") {
+    // The worker writes its result before updating the index.
+    const { status, phase, completedAt, errorMessage, threadId, turnId } = stored;
+    const patch = { id: job.id, status, phase, completedAt, errorMessage, threadId, turnId, pid: null };
+    upsertJob(workspaceRoot, patch);
+    return { ...job, ...patch };
+  }
+  const patch = {
+    id: job.id,
+    status: "failed",
+    phase: "failed",
+    completedAt: new Date().toISOString(),
+    errorMessage: `Codex worker process ${job.pid} exited before saving a result.`,
+    pid: null
+  };
+  writeJobFile(workspaceRoot, job.id, { ...job, ...stored, ...patch });
+  upsertJob(workspaceRoot, patch);
+  return { ...job, ...patch };
+}
+
 function matchJobReference(jobs, reference, predicate = () => true) {
   const filtered = jobs.filter(predicate);
   if (!reference) {
@@ -213,7 +239,9 @@ function matchJobReference(jobs, reference, predicate = () => true) {
 export function buildStatusSnapshot(cwd, options = {}) {
   const workspaceRoot = resolveWorkspaceRoot(cwd);
   const config = getConfig(workspaceRoot);
-  const jobs = sortJobsNewestFirst(filterJobsForCurrentSession(listJobs(workspaceRoot), options));
+  const jobs = sortJobsNewestFirst(
+    filterJobsForCurrentSession(listJobs(workspaceRoot), options).map((job) => settleExitedWorker(workspaceRoot, job))
+  );
   const maxJobs = options.maxJobs ?? DEFAULT_MAX_STATUS_JOBS;
   const maxProgressLines = options.maxProgressLines ?? DEFAULT_MAX_PROGRESS_LINES;
 
@@ -249,7 +277,7 @@ export function buildSingleJobSnapshot(cwd, reference, options = {}) {
 
   return {
     workspaceRoot,
-    job: enrichJob(selected, { maxProgressLines: options.maxProgressLines })
+    job: enrichJob(settleExitedWorker(workspaceRoot, selected), { maxProgressLines: options.maxProgressLines })
   };
 }
 

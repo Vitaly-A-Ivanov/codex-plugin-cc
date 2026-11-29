@@ -1,6 +1,19 @@
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 
+export function getProcessLiveness(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return null;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code === "EPERM") return true;
+    return error.code === "ESRCH" ? false : null;
+  }
+}
+
 export function runCommand(command, args = [], options = {}) {
   const result = spawnSync(command, args, {
     cwd: options.cwd,

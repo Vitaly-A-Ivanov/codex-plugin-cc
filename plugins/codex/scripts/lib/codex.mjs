@@ -612,11 +612,18 @@ async function captureTurn(client, threadId, startRequest, options = {}) {
       completeTurn(state, response.turn);
     }
 
-    const result = await state.completion;
-    if (state.inferredCompletion && client.transport === "broker" && state.turnId) {
+    await Promise.race([state.completion, client.exitPromise]);
+    if (!state.completed) {
+      if (!state.finalAnswerSeen) {
+        const detail = client.exitError?.message;
+        throw new Error(`Codex app-server disconnected before the turn completed.${detail ? ` ${detail}` : ""}`);
+      }
+      completeTurn(state);
+    }
+    if (state.inferredCompletion && !client.exitResolved && client.transport === "broker" && state.turnId) {
       client.notify("broker/turn-finished", { threadId: state.threadId, turn: { id: state.turnId } });
     }
-    return result;
+    return state;
   } finally {
     clearCompletionTimer(state);
     client.setNotificationHandler(previousHandler ?? null);

@@ -210,7 +210,8 @@ class SpawnedCodexAppServerClient extends AppServerClientBase {
       this.handleExit(error);
     });
 
-    this.proc.on("exit", (code, signal) => {
+    // A final answer may still be buffered in stdout when the process exits.
+    this.proc.on("close", (code, signal) => {
       const stderr = this.stderr.trim();
       const detail =
         code === 0

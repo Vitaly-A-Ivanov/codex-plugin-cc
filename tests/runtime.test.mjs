@@ -14,7 +14,7 @@ import { createBrokerEndpoint, parseBrokerEndpoint } from "../plugins/codex/scri
 import {
   ensureBrokerSession, loadBrokerSession, saveBrokerSession, sendBrokerShutdown, spawnBrokerProcess, waitForBrokerEndpoint
 } from "../plugins/codex/scripts/lib/broker-lifecycle.mjs";
-import { listJobs, resolveJobFile, resolveStateDir, upsertJob } from "../plugins/codex/scripts/lib/state.mjs";
+import { listJobs, readJobFile, resolveJobFile, resolveStateDir, upsertJob, writeJobFile } from "../plugins/codex/scripts/lib/state.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PLUGIN_ROOT = path.join(ROOT, "plugins", "codex");
@@ -1251,6 +1251,59 @@ test("task --background enqueues a detached worker and exposes per-job status", 
   assert.equal(resultPayload.job.id, launchPayload.jobId);
   assert.equal(resultPayload.job.status, "completed");
   assert.match(resultPayload.storedJob.rendered, /Handled the requested task/);
+});
+
+for (const { behavior, expectedStatus } of [
+  { behavior: "exit-during-turn", expectedStatus: "failed" },
+  { behavior: "exit-after-final-answer", expectedStatus: "completed" }
+]) {
+  test(`a task is ${expectedStatus} when the app-server uses ${behavior}`, () => {
+    const repo = makeTempDir();
+    const binDir = makeTempDir();
+    installFakeCodex(binDir, behavior);
+    initGitRepo(repo);
+    const env = buildEnv(binDir);
+    const cli = (...args) => run("node", [SCRIPT, ...args, "--json"], { cwd: repo, env });
+
+    const launched = cli("task", "--background", "inspect the failing test");
+    assert.equal(launched.status, 0, launched.stderr);
+    const { jobId } = JSON.parse(launched.stdout);
+    const status = cli("status", jobId, "--wait", "--timeout-ms", "3000", "--poll-interval-ms", "50");
+    assert.equal(status.status, 0, status.stderr);
+    const { job } = JSON.parse(status.stdout);
+    assert.equal(job.status, expectedStatus);
+    const stored = readJobFile(resolveJobFile(repo, jobId));
+    assert.equal(stored.status, expectedStatus);
+    if (expectedStatus === "failed") {
+      assert.match(stored.errorMessage, /app-server disconnected/i);
+    } else {
+      assert.equal(stored.result.rawOutput, "Handled the requested task.\nTask prompt accepted.");
+    }
+  });
+}
+
+test("status marks a job with an exited worker as failed and keeps its ID and log", async () => {
+  const repo = makeTempDir();
+  const worker = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+  await once(worker, "exit");
+  const id = "task-exited-worker";
+  const logFile = path.join(repo, "worker.log");
+  const record = { id, kind: "task", status: "running", pid: worker.pid, logFile };
+  fs.writeFileSync(logFile, "[2026-03-18T15:30:00.000Z] Starting Codex Task.\n");
+  writeJobFile(repo, id, record);
+  upsertJob(repo, record);
+
+  const status = run("node", [SCRIPT, "status", "--json"], { cwd: repo });
+  assert.equal(status.status, 0, status.stderr);
+  const { running, latestFinished } = JSON.parse(status.stdout);
+  assert.deepEqual(running, []);
+  assert.equal(latestFinished.id, id);
+  assert.equal(latestFinished.status, "failed");
+  assert.equal(latestFinished.logFile, logFile);
+  assert.match(latestFinished.errorMessage, /worker process .* exited/i);
+  assert.match(fs.readFileSync(logFile, "utf8"), /Starting Codex Task/);
+  assert.equal(listJobs(repo)[0].status, "failed");
+  assert.equal(readJobFile(resolveJobFile(repo, id)).status, "failed");
 });
 
 for (const { name, flags, prompt } of [
