@@ -56,7 +56,8 @@ test("worktree tasks commit from the starting HEAD and report their Git changes"
   assert.deepEqual(worktree, {
     branch: "codex/" + jobId,
     path: path.join(repo, ".worktrees", "codex-" + jobId),
-    base
+    base,
+    source: { path: repo, branch: "main" }
   });
   assert.equal(git(worktree.path, "branch", "--show-current"), worktree.branch);
   assert.equal(git(worktree.path, "rev-parse", "HEAD^"), base);
@@ -77,12 +78,14 @@ test("worktree tasks commit from the starting HEAD and report their Git changes"
   assert.equal(result.status, 0, result.stderr);
   assert.ok(result.stdout.includes(worktree.path));
   assert.ok(result.stdout.includes(worktree.branch));
+  assert.match(result.stdout, /Merge into: main/);
   assert.ok(result.stdout.includes(git(repo, "log", "--oneline", base + ".." + worktree.branch)));
   assert.match(result.stdout, /1 file changed/);
   assert.match(result.stdout, /codex:\/\/threads\//);
   const list = command("worktree", "list");
   assert.equal(list.status, 0, list.stderr);
   assert.ok(list.stdout.includes(worktree.branch));
+  assert.match(list.stdout, /merge into main/i);
   assert.match(list.stdout, /1 commit ahead.*clean/);
 });
 
@@ -100,13 +103,23 @@ test("worktree merge fast-forwards the main checkout and removes the worktree an
   assert.ok(!command("worktree", "list").stdout.includes(worktree.branch));
 });
 
-test("worktree merge works from a linked checkout and uses the common Git exclude file", (t) => {
-  const { repo, command, cleanupFolders } = setUp(t);
+function addLinkedCheckout({ repo, cleanupFolders }) {
   const linked = fs.realpathSync(makeTempDir());
   cleanupFolders.push(linked);
   git(repo, "worktree", "add", "-b", "linked", linked);
+  return linked;
+}
+
+test("worktree merge targets the linked checkout that started the job", (t) => {
+  const setup = setUp(t);
+  const { repo, command } = setup;
+  const linked = addLinkedCheckout(setup);
+  const mainHead = git(repo, "rev-parse", "HEAD");
+  git(linked, "commit", "--allow-empty", "-m", "Advance the linked branch");
   const initialHead = git(linked, "rev-parse", "HEAD");
-  const { jobId, worktree } = createJob(command, "--cwd", linked);
+  const subdir = path.join(linked, "subdir");
+  fs.mkdirSync(subdir);
+  const { jobId, worktree } = createJob(command, "--cwd", subdir);
   const tip = git(worktree.path, "rev-parse", "HEAD");
   assert.equal(path.dirname(worktree.path), path.join(linked, ".worktrees"));
   assert.equal(worktree.base, initialHead);
@@ -115,10 +128,86 @@ test("worktree merge works from a linked checkout and uses the common Git exclud
   assert.match(fs.readFileSync(path.join(repo, ".git", "info", "exclude"), "utf8"), /^\.worktrees\/$/m);
 
   assert.ok(command("worktree", "list").stdout.includes(worktree.branch));
+  const merged = command("worktree", "merge", jobId);
+  assert.equal(merged.status, 0, merged.stderr);
+  assert.equal(git(linked, "rev-parse", "HEAD"), tip);
+  assert.equal(git(repo, "rev-parse", "HEAD"), mainHead);
+  assert.deepEqual(worktree.source, { path: linked, branch: "linked" });
+  assert.match(merged.stdout, /into linked/);
+  assert.equal(fs.existsSync(worktree.path), false);
+});
+
+test("worktree merge refuses when the source checkout has switched branches", (t) => {
+  const setup = setUp(t);
+  const { repo, command } = setup;
+  const linked = addLinkedCheckout(setup);
+  const original = git(repo, "rev-parse", "HEAD");
+  const { jobId, worktree } = createJob(command, "--cwd", linked);
+  git(linked, "switch", "-c", "replacement");
+
+  const merged = command("worktree", "merge", jobId);
+  assert.equal(merged.status, 1);
+  assert.match(merged.stderr, /expected branch linked.*found replacement/i);
+  assert.equal(git(repo, "rev-parse", "HEAD"), original);
+  assert.equal(git(linked, "rev-parse", "HEAD"), original);
+  assert.equal(fs.existsSync(worktree.path), true);
+});
+
+test("worktree merge refuses when the source checkout has been removed", (t) => {
+  const setup = setUp(t);
+  const { repo, command } = setup;
+  const linked = addLinkedCheckout(setup);
+  const original = git(repo, "rev-parse", "HEAD");
+  const { jobId, worktree } = createJob(command, "--cwd", linked);
+  const tip = git(worktree.path, "rev-parse", "HEAD");
+  git(repo, "worktree", "remove", "--force", linked);
+  git(repo, "worktree", "prune", "--expire", "now");
+
+  const merged = command("worktree", "merge", jobId);
+  assert.equal(merged.status, 1);
+  assert.match(merged.stderr, /source checkout.*no longer exists/i);
+  assert.ok(merged.stderr.includes(linked));
+  assert.equal(git(repo, "rev-parse", "HEAD"), original);
+  assert.equal(git(repo, "rev-parse", worktree.branch), tip);
+});
+
+test("worktree merge refuses when the source path exists but is no longer registered", (t) => {
+  const setup = setUp(t);
+  const { repo, command, cleanupFolders } = setup;
+  const linked = addLinkedCheckout(setup);
+  const { jobId } = createJob(command, "--cwd", linked);
+  const moved = path.join(makeTempDir(), "moved");
+  cleanupFolders.push(path.dirname(moved), moved);
+  git(repo, "worktree", "move", linked, moved);
+  fs.mkdirSync(linked);
+
+  const merged = command("worktree", "merge", jobId);
+  assert.equal(merged.status, 1);
+  assert.match(merged.stderr, /source checkout.*no longer listed/i);
+  assert.ok(merged.stderr.includes(linked));
+});
+
+test("worktree merge uses the calling checkout for jobs saved without a source", (t) => {
+  const setup = setUp(t);
+  const { repo, command, env } = setup;
+  const linked = addLinkedCheckout(setup);
+  const original = git(repo, "rev-parse", "HEAD");
+  const { jobId, worktree } = createJob(command);
+  const tip = git(worktree.path, "rev-parse", "HEAD");
+  const stateModule = new URL("../plugins/codex/scripts/lib/state.mjs", import.meta.url);
+  const saveLegacyJob = run(process.execPath, ["--input-type=module", "-e", `
+    import { loadState, upsertJob } from ${JSON.stringify(stateModule.href)};
+    const cwd = process.cwd();
+    const job = loadState(cwd).jobs.find(({ id }) => id === process.argv[1]);
+    delete job.worktree.source;
+    upsertJob(cwd, job);
+  `, jobId], { cwd: repo, env });
+  assert.equal(saveLegacyJob.status, 0, saveLegacyJob.stderr);
+
   const merged = command("worktree", "merge", jobId, "--cwd", linked);
   assert.equal(merged.status, 0, merged.stderr);
-  assert.equal(git(repo, "rev-parse", "HEAD"), tip);
-  assert.equal(git(linked, "rev-parse", "HEAD"), initialHead);
+  assert.equal(git(linked, "rev-parse", "HEAD"), tip);
+  assert.equal(git(repo, "rev-parse", "HEAD"), original);
 });
 
 test("worktree merge falls back to a merge commit when the branches diverged", (t) => {
@@ -154,7 +243,7 @@ test("worktree merge aborts conflicts and keeps both branch tips and worktrees i
   assert.equal(git(worktree.path, "status", "--porcelain"), "");
 });
 
-test("worktree merge refuses a dirty main checkout", (t) => {
+test("worktree merge refuses a dirty source checkout", (t) => {
   const { repo, command } = setUp(t);
   const { jobId, worktree } = createJob(command);
   const original = git(repo, "rev-parse", "HEAD");
@@ -163,7 +252,7 @@ test("worktree merge refuses a dirty main checkout", (t) => {
 
   const merged = command("worktree", "merge", jobId);
   assert.equal(merged.status, 1);
-  assert.match(merged.stderr, /main checkout.*uncommitted/i);
+  assert.match(merged.stderr, /source checkout.*uncommitted/i);
   assert.equal(git(repo, "rev-parse", "HEAD"), original);
   assert.equal(fs.readFileSync(otherFile, "utf8"), "keep this\n");
   assert.equal(fs.existsSync(worktree.path), true);

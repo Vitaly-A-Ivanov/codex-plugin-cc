@@ -33,6 +33,7 @@ export function createJobWorktree(cwd, jobId) {
     throw new Error("--worktree requires HEAD to point to a commit. Make an initial commit and try again.");
   }
   const base = revision.stdout.trim();
+  const source = { path: repo, branch: currentBranch(repo) };
   const branch = `codex/${jobId}`;
   const folder = path.join(repo, WORKTREE_DIR);
   const worktreePath = path.join(folder, `codex-${jobId}`);
@@ -43,11 +44,17 @@ export function createJobWorktree(cwd, jobId) {
   }
   gitChecked(repo, ["check-ignore", "--quiet", "--", worktreePath]);
   gitChecked(repo, ["worktree", "add", "-b", branch, worktreePath, base]);
-  return { path: worktreePath, branch, base };
+  // Keep the source path discoverable even if both worktrees are removed from Git's list.
+  gitChecked(repo, ["config", "--local", `branch.${branch}.codexSource`, source.path]);
+  return { path: worktreePath, branch, base, source };
 }
 
 function branchRef(worktree) {
   return `${BRANCH_PREFIX}${worktree.branch}`;
+}
+
+function currentBranch(cwd) {
+  return gitChecked(cwd, ["branch", "--show-current"]).stdout.trim() || null;
 }
 
 function isDirty(cwd) {
@@ -73,7 +80,8 @@ function getCheckouts(cwd) {
       return {
         path: path.normalize(folder.slice("worktree ".length)),
         ref: fields.find((field) => field.startsWith("branch "))?.slice("branch ".length),
-        bare: fields.includes("bare")
+        bare: fields.includes("bare"),
+        prunable: fields.some((field) => field.startsWith("prunable "))
       };
     });
 }
@@ -99,7 +107,9 @@ function listWorktreeJobs(cwd, jobs) {
   });
   const lines = entries.map(({ jobId, worktree, commitsAhead, dirty }) => {
     const state = dirty === null ? "worktree missing" : dirty ? "dirty" : "clean";
-    return `${jobId}  ${worktree.branch}  ${commitsAhead} commit${commitsAhead === 1 ? "" : "s"} ahead  ${state}  ${worktree.path}`;
+    const target = worktree.source ? worktree.source.branch : currentBranch(cwd);
+    const merge = target ? `merge into ${target}` : "merge unavailable (detached HEAD)";
+    return `${jobId}  ${worktree.branch}  ${merge}  ${commitsAhead} commit${commitsAhead === 1 ? "" : "s"} ahead  ${state}  ${worktree.path}`;
   });
   return {
     payload: { jobs: entries },
@@ -111,20 +121,33 @@ function readMergeHead(cwd) {
   return git(cwd, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).stdout.trim();
 }
 
-function mergeWorktreeBranch(main, worktree) {
-  if (main.bare) {
-    throw new Error("This repository has no main checkout to merge into.");
+function getSourceCheckout(checkouts, sourcePath) {
+  if (!fs.existsSync(sourcePath)) {
+    throw new Error(`The source checkout at ${sourcePath} no longer exists.`);
   }
-  const cwd = main.path;
-  const currentBranch = git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
-  if (currentBranch.error || currentBranch.status !== 0) {
-    throw new Error("Check out a branch in the main checkout before merging.");
+  const checkout = checkouts.find((entry) => entry.path === path.normalize(sourcePath));
+  if (!checkout || checkout.bare || checkout.prunable) {
+    throw new Error(`The source checkout at ${sourcePath} is no longer listed as an active checkout by git worktree list.`);
+  }
+  return checkout;
+}
+
+function mergeWorktreeBranch(cwd, worktree) {
+  const branch = currentBranch(cwd);
+  if (worktree.source && branch !== worktree.source.branch) {
+    throw new Error(`The source checkout at ${cwd} changed branches. Expected branch ${worktree.source.branch ?? "detached HEAD"} but found ${branch ?? "detached HEAD"}.`);
+  }
+  if (!branch) {
+    throw new Error("The source checkout has a detached HEAD. Merging requires a branch.");
+  }
+  if (cwd === path.normalize(worktree.path)) {
+    throw new Error("Run the merge from a checkout other than the Codex job worktree.");
   }
   if (isDirty(cwd)) {
-    throw new Error("The main checkout has uncommitted changes. Commit or stash them before merging.");
+    throw new Error("The source checkout has uncommitted changes. Commit or stash them before merging.");
   }
   if (readMergeHead(cwd)) {
-    throw new Error("The main checkout already has a merge in progress.");
+    throw new Error("The source checkout already has a merge in progress.");
   }
 
   const ref = branchRef(worktree);
@@ -147,7 +170,7 @@ function mergeWorktreeBranch(main, worktree) {
       throw new Error(formatCommandFailure(merged));
     }
   }
-  return currentBranch.stdout.trim();
+  return branch;
 }
 
 export function runWorktreeCommand(cwd, action, jobId, { force = false } = {}) {
@@ -164,11 +187,18 @@ export function runWorktreeCommand(cwd, action, jobId, { force = false } = {}) {
   if (action === "list") return listWorktreeJobs(repo, jobs);
 
   const job = jobs.find(({ id }) => id === jobId);
-  if (!job) throw new Error(`No Codex worktree job ${jobId} found in this repository.`);
+  if (!job) {
+    if (action === "merge") {
+      const sourcePath = git(repo, ["config", "--local", "--get", `branch.codex/${jobId}.codexSource`]).stdout.trim();
+      if (sourcePath) getSourceCheckout(checkouts, sourcePath);
+    }
+    throw new Error(`No Codex worktree job ${jobId} found in this repository.`);
+  }
   if (["queued", "running"].includes(job.status)) {
     throw new Error(`Job ${jobId} is still active. Wait for it to finish or cancel it before cleanup.`);
   }
   const { worktree } = job;
+  const mergeCheckout = action === "merge" ? getSourceCheckout(checkouts, worktree.source?.path ?? repo) : null;
   const ref = branchRef(worktree);
   const checkout = checkouts.find((entry) => entry.path === path.normalize(worktree.path));
   if (checkout?.ref !== ref && (checkout || fs.existsSync(worktree.path) || checkouts.some((entry) => entry.ref === ref))) {
@@ -183,14 +213,14 @@ export function runWorktreeCommand(cwd, action, jobId, { force = false } = {}) {
     }
   }
 
-  const [main] = checkouts;
-  const mergedInto = action === "merge" ? mergeWorktreeBranch(main, worktree) : null;
+  const cleanupPath = mergeCheckout?.path ?? checkouts[0].path;
+  const mergedInto = mergeCheckout ? mergeWorktreeBranch(mergeCheckout.path, worktree) : null;
   try {
-    if (mergedInto) gitChecked(main.path, ["merge-base", "--is-ancestor", ref, "HEAD"]);
+    if (mergedInto) gitChecked(cleanupPath, ["merge-base", "--is-ancestor", ref, "HEAD"]);
     if (checkout) {
-      gitChecked(main.path, ["worktree", "remove", ...(force ? ["--force"] : []), "--", worktree.path]);
+      gitChecked(cleanupPath, ["worktree", "remove", ...(force ? ["--force"] : []), "--", worktree.path]);
     }
-    gitChecked(main.path, ["branch", action === "merge" ? "-d" : "-D", "--", worktree.branch]);
+    gitChecked(cleanupPath, ["branch", action === "merge" ? "-d" : "-D", "--", worktree.branch]);
   } catch (error) {
     if (!mergedInto) throw error;
     throw new Error(`Merged ${worktree.branch} into ${mergedInto}. Cleanup failed: ${error.message}`);

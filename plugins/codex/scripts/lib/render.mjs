@@ -376,12 +376,20 @@ export function renderTaskResult(parsedResult, meta) {
   return chatOutput + folder + warning;
 }
 
+function worktreeResultDetails(worktree) {
+  const target = worktree.source ? worktree.source.branch ?? "unavailable (detached HEAD)" : "current checkout";
+  return [
+    `Branch: ${worktree.branch}`,
+    `Merge into: ${target}`,
+    `Worktree: ${worktree.path}`
+  ];
+}
+
 export function renderWorktreeResult(worktree, changes, jobId) {
   return [
     "",
     `Worktree job: ${jobId}`,
-    `Branch: ${worktree.branch}`,
-    `Worktree: ${worktree.path}`,
+    ...worktreeResultDetails(worktree),
     "Commits:",
     ...(changes.commits.length ? changes.commits.map((commit) => `- ${commit}`) : ["- No commits"]),
     `Diff: ${changes.diffStat || "No committed changes"}`,
@@ -495,7 +503,7 @@ export function renderStoredJobResult(job, storedJob) {
   }
 
   if (job.worktree) {
-    lines.push(`Branch: ${job.worktree.branch}`, `Worktree: ${job.worktree.path}`);
+    lines.push(...worktreeResultDetails(job.worktree));
   }
 
   if (threadId && !hasChatLink) {
