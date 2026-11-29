@@ -7,6 +7,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import { parseArgs, splitRawArgumentString } from "./lib/args.mjs";
+import { collectBrokerReport } from "./lib/broker-scan.mjs";
 import {
     buildPersistentTaskThreadName,
     DEFAULT_CONTINUE_PROMPT,
@@ -77,7 +78,7 @@ function printUsage() {
   console.log(
     [
       "Usage:",
-      "  node scripts/codex-companion.mjs setup [--enable-review-gate|--disable-review-gate] [--json]",
+      "  node scripts/codex-companion.mjs setup [--enable-review-gate|--disable-review-gate] [--stop-stale] [--json]",
       "  node scripts/codex-companion.mjs review [--wait|--background] [--base <ref>] [--scope <auto|working-tree|branch>]",
       "  node scripts/codex-companion.mjs adversarial-review [--wait|--background] [--base <ref>] [--scope <auto|working-tree|branch>] [focus text]",
       "  node scripts/codex-companion.mjs task [--background] [--read-only] [--resume-last|--resume|--fresh] [--model <model|spark>] [--effort <level>] [prompt]",
@@ -223,7 +224,7 @@ async function buildSetupReport(cwd, actionsTaken = []) {
 async function handleSetup(argv) {
   const { options } = parseCommandInput(argv, {
     valueOptions: ["cwd"],
-    booleanOptions: ["json", "enable-review-gate", "disable-review-gate"]
+    booleanOptions: ["json", "enable-review-gate", "disable-review-gate", "stop-stale"]
   });
 
   if (options["enable-review-gate"] && options["disable-review-gate"]) {
@@ -243,6 +244,7 @@ async function handleSetup(argv) {
   }
 
   const finalReport = await buildSetupReport(cwd, actionsTaken);
+  Object.assign(finalReport, collectBrokerReport({ stopStale: options["stop-stale"] }));
   outputResult(options.json ? finalReport : renderSetupReport(finalReport), options.json);
 }
 

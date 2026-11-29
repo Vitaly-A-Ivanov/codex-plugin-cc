@@ -365,6 +365,7 @@ function completeTurn(state, turn = null, options = {}) {
   }
 
   if (options.inferred) {
+    state.inferredCompletion = true;
     emitProgress(state.onProgress, "Turn completion inferred after the main thread finished and subagent work drained.", "finalizing");
   }
 
@@ -604,7 +605,11 @@ async function captureTurn(client, threadId, startRequest, options = {}) {
       completeTurn(state, response.turn);
     }
 
-    return await state.completion;
+    const result = await state.completion;
+    if (state.inferredCompletion && client.transport === "broker" && state.turnId) {
+      client.notify("broker/turn-finished", { threadId: state.threadId, turn: { id: state.turnId } });
+    }
+    return result;
   } finally {
     clearCompletionTimer(state);
     client.setNotificationHandler(previousHandler ?? null);

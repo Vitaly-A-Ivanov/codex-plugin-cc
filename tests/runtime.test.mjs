@@ -3,16 +3,23 @@ import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { buildEnv, installFakeCodex } from "./fake-codex-fixture.mjs";
 import { initGitRepo, makeTempDir, run } from "./helpers.mjs";
-import { loadBrokerSession, saveBrokerSession } from "../plugins/codex/scripts/lib/broker-lifecycle.mjs";
+import { CodexAppServerClient } from "../plugins/codex/scripts/lib/app-server.mjs";
+import { createBrokerEndpoint, parseBrokerEndpoint } from "../plugins/codex/scripts/lib/broker-endpoint.mjs";
+import {
+  loadBrokerSession, saveBrokerSession, sendBrokerShutdown, spawnBrokerProcess, waitForBrokerEndpoint
+} from "../plugins/codex/scripts/lib/broker-lifecycle.mjs";
 import { resolveStateDir } from "../plugins/codex/scripts/lib/state.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PLUGIN_ROOT = path.join(ROOT, "plugins", "codex");
 const SCRIPT = path.join(PLUGIN_ROOT, "scripts", "codex-companion.mjs");
+const BROKER_SCRIPT = path.join(PLUGIN_ROOT, "scripts", "app-server-broker.mjs");
 const STOP_HOOK = path.join(PLUGIN_ROOT, "scripts", "stop-review-gate-hook.mjs");
 const SESSION_HOOK = path.join(PLUGIN_ROOT, "scripts", "session-lifecycle-hook.mjs");
 
@@ -977,7 +984,7 @@ test("task ignores later subagent messages when choosing the final returned outp
   assert.equal(result.stdout.split("\nCodex session ID:")[0], "Handled the requested task.\nTask prompt accepted.\n");
 });
 
-test("task can finish after subagent work even if the parent turn/completed event is missing", () => {
+test("a broker can go idle after a task finishes without the parent turn/completed event", async (t) => {
   const repo = makeTempDir();
   const binDir = makeTempDir();
   installFakeCodex(binDir, "with-subagent-no-main-turn-completed");
@@ -988,11 +995,15 @@ test("task can finish after subagent work even if the parent turn/completed even
 
   const result = run("node", [SCRIPT, "task", "challenge the current design"], {
     cwd: repo,
-    env: buildEnv(binDir)
+    env: { ...buildEnv(binDir), CODEX_COMPANION_BROKER_IDLE_MS: "300" }
   });
 
+  const broker = loadBrokerSession(repo);
+  if (broker) t.after(() => sendBrokerShutdown(broker.endpoint));
+  assert.ok(broker);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.split("\nCodex session ID:")[0], "Handled the requested task.\nTask prompt accepted.\n");
+  await waitFor(() => !loadBrokerSession(repo), { timeoutMs: 2000 });
 });
 
 test("task using the shared broker still completes when Codex spawns subagents", () => {
@@ -2223,6 +2234,127 @@ test("stop hook runs the actual task when auth status looks stale", () => {
   const payload = JSON.parse(allowed.stdout);
   assert.equal(payload.decision, "block");
   assert.match(payload.reason, /Missing empty-state guard/i);
+});
+
+async function startIdleTestBroker(t, behavior) {
+  const cwd = makeTempDir("cxc-idle-");
+  const endpoint = createBrokerEndpoint(cwd);
+  const pidFile = path.join(cwd, "broker.pid");
+  installFakeCodex(cwd, behavior);
+  const child = spawnBrokerProcess({
+    scriptPath: BROKER_SCRIPT,
+    cwd,
+    endpoint,
+    pidFile,
+    logFile: path.join(cwd, "broker.log"),
+    env: { ...buildEnv(cwd), CODEX_COMPANION_BROKER_IDLE_MS: "300" }
+  });
+  child.ref();
+  const exited = once(child, "exit");
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+    await exited;
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+  assert.equal(await waitForBrokerEndpoint(endpoint), true);
+  assert.equal(Number(fs.readFileSync(pidFile, "utf8")), child.pid);
+  return { child, cwd, endpoint, pidFile };
+}
+
+test("an idle broker exits within two seconds and removes its socket and pid file", async (t) => {
+  const { child, endpoint, pidFile } = await startIdleTestBroker(t);
+  const socketPath = parseBrokerEndpoint(endpoint).path;
+  if (process.platform !== "win32") assert.ok(fs.existsSync(socketPath));
+
+  await waitFor(() => child.exitCode !== null, { timeoutMs: 2000 });
+  assert.equal(child.exitCode, 0);
+  assert.equal(fs.existsSync(socketPath), false);
+  assert.equal(fs.existsSync(pidFile), false);
+});
+
+test("a broker stays up through a 1.5-second turn with no client traffic", async (t) => {
+  const { child, cwd, endpoint } = await startIdleTestBroker(t, "broker-idle-slow-task");
+  const client = await CodexAppServerClient.connect(cwd, { brokerEndpoint: endpoint });
+  let completed = false;
+  client.setNotificationHandler((message) => {
+    if (message.method === "turn/completed") completed = true;
+  });
+
+  try {
+    const { thread } = await client.request("thread/start", { cwd });
+    await client.request("turn/start", { threadId: thread.id, input: [{ type: "text", text: "look" }] });
+    await delay(600);
+    assert.equal(completed, false);
+    assert.equal(child.exitCode, null);
+    await waitFor(() => completed);
+    assert.equal(child.exitCode, null);
+  } finally {
+    await client.close();
+  }
+  await waitFor(() => child.exitCode !== null, { timeoutMs: 2000 });
+  assert.equal(child.exitCode, 0);
+});
+
+test("a broker keeps a streaming turn alive after its client disconnects", async (t) => {
+  const { child, cwd, endpoint } = await startIdleTestBroker(t, "broker-idle-slow-task");
+  const client = await CodexAppServerClient.connect(cwd, { brokerEndpoint: endpoint });
+  try {
+    const { thread } = await client.request("thread/start", { cwd });
+    await client.request("turn/start", { threadId: thread.id, input: [{ type: "text", text: "look" }] });
+  } finally {
+    await client.close();
+  }
+
+  await delay(600);
+  assert.equal(child.exitCode, null);
+  await waitFor(() => child.exitCode !== null, { timeoutMs: 2000 });
+  assert.equal(child.exitCode, 0);
+});
+
+test("tasks replace the broker when the pinned Codex changes", { skip: process.platform === "win32" }, async (t) => {
+  const cwd = makeTempDir();
+  const stateDir = resolveStateDir(cwd);
+  const firstBin = path.join(cwd, "first bin");
+  const secondBin = path.join(cwd, "second bin");
+  for (const bin of [firstBin, secondBin]) fs.mkdirSync(bin);
+  installFakeCodex(firstBin);
+  installFakeCodex(secondBin, "review-ok", { version: "0.171.0" });
+  const firstEnv = buildEnv(firstBin);
+  const endpoints = new Set();
+  t.after(async () => {
+    for (const endpoint of endpoints) await sendBrokerShutdown(endpoint);
+    fs.rmSync(stateDir, { recursive: true, force: true });
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+
+  const first = run("node", [SCRIPT, "task", "do x"], { cwd, env: firstEnv });
+  assert.equal(first.status, 0, first.stderr);
+  const firstBroker = loadBrokerSession(cwd);
+  assert.ok(firstBroker?.pid);
+  endpoints.add(firstBroker.endpoint);
+
+  const secondEnv = { ...firstEnv, CODEX_COMPANION_CODEX_BIN: buildEnv(secondBin).CODEX_COMPANION_CODEX_BIN };
+  const second = run("node", [SCRIPT, "task", "do x"], { cwd, env: secondEnv });
+  assert.equal(second.status, 0, second.stderr);
+  const secondBroker = loadBrokerSession(cwd);
+  assert.ok(secondBroker?.pid);
+  endpoints.add(secondBroker.endpoint);
+
+  assert.notEqual(secondBroker.pid, firstBroker.pid);
+  await waitFor(() => run("/bin/ps", ["-p", String(firstBroker.pid), "-o", "pid="]).stdout.trim() === "");
+  assert.equal(fs.existsSync(firstBroker.pidFile), false);
+  assert.equal(firstBroker.codexPath, firstEnv.CODEX_COMPANION_CODEX_BIN);
+  assert.equal(firstBroker.codexVersion, "0.170.0");
+  assert.equal(secondBroker.codexPath, secondEnv.CODEX_COMPANION_CODEX_BIN);
+  assert.equal(secondBroker.codexVersion, "0.171.0");
+
+  const setup = run("node", [SCRIPT, "setup", "--json"], { cwd, env: secondEnv });
+  assert.equal(setup.status, 0, setup.stderr);
+  const broker = JSON.parse(setup.stdout).brokers.find((entry) => entry.pid === secondBroker.pid);
+  assert.equal(broker?.cwd, fs.realpathSync(cwd));
+  assert.equal(broker?.codexVersion, "0.171.0");
+  assert.ok(broker.elapsedSeconds >= 0);
+  assert.ok(fs.existsSync(secondBroker.pidFile));
 });
 
 test("commands lazily start and reuse one shared app-server after first use", async () => {

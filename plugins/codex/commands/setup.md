@@ -1,6 +1,6 @@
 ---
-description: Check whether the local Codex CLI is ready and optionally toggle the stop-time review gate
-argument-hint: '[--enable-review-gate|--disable-review-gate]'
+description: Check whether the local Codex CLI is ready, list brokers, and optionally stop stale brokers or toggle the stop-time review gate
+argument-hint: '[--enable-review-gate|--disable-review-gate] [--stop-stale]'
 allowed-tools: Bash(node:*), Bash(npm:*), AskUserQuestion
 ---
 
@@ -9,6 +9,8 @@ Run:
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/codex-companion.mjs" setup --json $ARGUMENTS
 ```
+
+Setup lists brokers from this plugin and the official plugin, including their PID, age, folder, and Codex version when known. Pass `--stop-stale` only when the user explicitly requests it. It sends SIGTERM to brokers at least 30 minutes old whose workspace has no running job. `CODEX_COMPANION_BROKER_IDLE_MS` overrides the default.
 
 If the result says Codex is unavailable and npm is available:
 - Use `AskUserQuestion` exactly once to ask whether Claude should install Codex now.
@@ -22,16 +24,13 @@ If the result says Codex is unavailable and npm is available:
 npm install -g @openai/codex
 ```
 
-- Then rerun:
-
-```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/codex-companion.mjs" setup --json $ARGUMENTS
-```
+- Then rerun setup with the original arguments, omitting `--stop-stale` if it was present.
 
 If Codex is already installed or npm is unavailable:
 - Do not ask about installation.
 
 Output rules:
 - Present the final setup output to the user.
+- If `--stop-stale` ran, report which PIDs were sent SIGTERM and which were skipped.
 - If installation was skipped, present the original setup output.
 - If Codex is installed and needs ChatGPT sign-in, tell the user to run `!codex login` themselves and choose ChatGPT sign-in.

@@ -610,6 +610,8 @@ rl.on("line", (line) => {
 	          interruptibleTurns.set(turnId, { threadId: thread.id, timer });
 	        } else if (BEHAVIOR === "slow-task") {
 	          emitTurnCompletedLater(thread.id, turnId, items, 400);
+	        } else if (BEHAVIOR === "broker-idle-slow-task") {
+	          emitTurnCompletedLater(thread.id, turnId, items, 1500);
 	        } else {
 	          emitTurnCompleted(thread.id, turnId, items);
 	        }

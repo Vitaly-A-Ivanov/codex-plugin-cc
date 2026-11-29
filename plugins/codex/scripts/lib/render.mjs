@@ -191,6 +191,17 @@ export function renderSetupReport(report) {
     ""
   ];
 
+  lines.push("Running brokers:");
+  if (report.brokers.length === 0) lines.push("- None found.");
+  for (const broker of report.brokers) {
+    lines.push(`- PID ${broker.pid}, age ${broker.elapsedSeconds}s, folder ${broker.cwd ?? "unknown"}, Codex ${broker.codexVersion ?? "unknown"}`);
+  }
+  if (report.staleBrokers) {
+    lines.push(`- Sent SIGTERM to: ${report.staleBrokers.stopped.join(", ") || "none"}`);
+    lines.push(`- Skipped: ${report.staleBrokers.skipped.join(", ") || "none"}`);
+  }
+  lines.push("");
+
   if (report.actionsTaken.length > 0) {
     lines.push("Actions taken:");
     for (const action of report.actionsTaken) {

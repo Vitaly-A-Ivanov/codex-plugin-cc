@@ -6,12 +6,18 @@ import process from "node:process";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createBrokerEndpoint, parseBrokerEndpoint } from "./broker-endpoint.mjs";
-import { codexChildEnv } from "./codex-binary.mjs";
+import { codexChildEnv, resolveCodexBinary } from "./codex-binary.mjs";
 import { resolveStateDir } from "./state.mjs";
 
 export const PID_FILE_ENV = "CODEX_COMPANION_APP_SERVER_PID_FILE";
 export const LOG_FILE_ENV = "CODEX_COMPANION_APP_SERVER_LOG_FILE";
 const BROKER_STATE_FILE = "broker.json";
+const DEFAULT_BROKER_IDLE_MS = 1800000;
+
+export function getBrokerIdleMs(env = process.env) {
+  const value = Number(env.CODEX_COMPANION_BROKER_IDLE_MS);
+  return Number.isInteger(value) && value > 0 && value <= 2147483647 ? value : DEFAULT_BROKER_IDLE_MS;
+}
 
 export function createBrokerSessionDir(prefix = "cxc-") {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -54,6 +60,7 @@ export async function sendBrokerShutdown(endpoint) {
     });
     socket.on("error", resolve);
     socket.on("close", resolve);
+    socket.setTimeout(2000, () => socket.destroy());
   });
 }
 
@@ -94,10 +101,7 @@ export function saveBrokerSession(cwd, session) {
 }
 
 export function clearBrokerSession(cwd) {
-  const stateFile = resolveBrokerStateFile(cwd);
-  if (fs.existsSync(stateFile)) {
-    fs.unlinkSync(stateFile);
-  }
+  fs.rmSync(resolveBrokerStateFile(cwd), { force: true });
 }
 
 async function isBrokerEndpointReady(endpoint) {
@@ -112,21 +116,31 @@ async function isBrokerEndpointReady(endpoint) {
 }
 
 export async function ensureBrokerSession(cwd, options = {}) {
+  const env = options.env ?? process.env;
+  const { path: codexPath, version: codexVersion } = resolveCodexBinary({ env });
   const existing = loadBrokerSession(cwd);
   if (existing && (await isBrokerEndpointReady(existing.endpoint))) {
-    return existing;
+    if (existing.codexPath === codexPath && existing.codexVersion === codexVersion) {
+      return existing;
+    }
+
+    // Use the broker's private endpoint so a stale PID cannot stop an unrelated process.
+    await sendBrokerShutdown(existing.endpoint);
+    const deadline = Date.now() + 2000;
+    while (await isBrokerEndpointReady(existing.endpoint)) {
+      if (Date.now() >= deadline) return null;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
   }
 
   if (existing) {
     teardownBrokerSession({
-      endpoint: existing.endpoint ?? null,
-      pidFile: existing.pidFile ?? null,
-      logFile: existing.logFile ?? null,
-      sessionDir: existing.sessionDir ?? null,
-      pid: existing.pid ?? null,
-      killProcess: options.killProcess ?? null
+      endpoint: existing.endpoint,
+      pidFile: existing.pidFile,
+      logFile: existing.logFile,
+      sessionDir: existing.sessionDir
     });
-    clearBrokerSession(cwd);
+    if (loadBrokerSession(cwd)?.endpoint === existing.endpoint) clearBrokerSession(cwd);
   }
 
   const sessionDir = createBrokerSessionDir();
@@ -144,7 +158,7 @@ export async function ensureBrokerSession(cwd, options = {}) {
     endpoint,
     pidFile,
     logFile,
-    env: options.env ?? process.env
+    env: { ...env, CODEX_COMPANION_CODEX_BIN: codexPath }
   });
 
   const ready = await waitForBrokerEndpoint(endpoint, options.timeoutMs ?? 2000);
@@ -165,7 +179,9 @@ export async function ensureBrokerSession(cwd, options = {}) {
     pidFile,
     logFile,
     sessionDir,
-    pid: child.pid ?? null
+    pid: child.pid ?? null,
+    codexPath,
+    codexVersion
   };
   saveBrokerSession(cwd, session);
   return session;
@@ -180,13 +196,8 @@ export function teardownBrokerSession({ endpoint = null, pidFile, logFile, sessi
     }
   }
 
-  if (pidFile && fs.existsSync(pidFile)) {
-    fs.unlinkSync(pidFile);
-  }
-
-  if (logFile && fs.existsSync(logFile)) {
-    fs.unlinkSync(logFile);
-  }
+  if (pidFile) fs.rmSync(pidFile, { force: true });
+  if (logFile) fs.rmSync(logFile, { force: true });
 
   if (endpoint) {
     try {
