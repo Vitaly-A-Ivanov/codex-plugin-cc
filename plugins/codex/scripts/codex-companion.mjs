@@ -88,7 +88,7 @@ function printUsage() {
       "  node scripts/codex-companion.mjs setup [--enable-review-gate|--disable-review-gate] [--stop-stale] [--json]",
       "  node scripts/codex-companion.mjs setup [--browser-command <path> --browser-token-file <path> | --disable-browser]",
       "  node scripts/codex-companion.mjs review [--wait|--background] [--no-browser] [--base <ref>] [--scope <auto|working-tree|branch>]",
-      "  node scripts/codex-companion.mjs adversarial-review [--wait|--background] [--no-browser] [--base <ref>] [--scope <auto|working-tree|branch>] [focus text]",
+      "  node scripts/codex-companion.mjs adversarial-review [--wait|--background] [--no-browser] [--base <ref>] [--scope <auto|working-tree|branch>] [--effort <level>] [focus text]",
       "  node scripts/codex-companion.mjs review-plan [--background|--wait] [--model <model>] [--effort <level>] [--no-browser] [--cwd <folder>] [path]",
       "  node scripts/codex-companion.mjs task [--background] [--read-only] [--no-browser] [--worktree] [--in-app|--resume-last|--resume|--resume-id <thread-id>|--fresh] [--model <model|spark>] [--effort <level>] [prompt]",
       "  node scripts/codex-companion.mjs worktree <list|merge|discard> [job-id] [--force]",
@@ -461,6 +461,7 @@ async function executeReviewRun(request) {
     investigationPrompt: buildAdversarialInvestigationPrompt(context, focusText),
     prompt: loadPromptTemplate(ROOT_DIR, "adversarial-review-finalize"),
     model: request.model,
+    effort: request.effort,
     noBrowser: request.noBrowser,
     sandbox: "read-only",
     approvalPolicy: "never",
@@ -802,10 +803,11 @@ function enqueueBackgroundTask(cwd, job, request) {
 }
 
 async function handleReviewCommand(argv, config) {
+  const adversarial = config.reviewName === "Adversarial Review";
   const { options, positionals, wantsHelp } = parseCommandInput(argv, {
-    valueOptions: ["base", "scope", "model", "cwd"],
+    valueOptions: ["base", "scope", "model", "cwd", ...(adversarial ? ["effort"] : [])],
     booleanOptions: ["json", "background", "wait", "no-browser"],
-    stopAtFirstPositional: config.reviewName === "Adversarial Review",
+    stopAtFirstPositional: adversarial,
     aliasMap: {
       m: "model"
     }
@@ -821,6 +823,8 @@ async function handleReviewCommand(argv, config) {
   });
 
   config.validateRequest?.(target, focusText);
+  const model = adversarial ? normalizeRequestedModel(options.model) : options.model;
+  const effort = normalizeReasoningEffort(options.effort, model);
   const metadata = buildReviewJobMetadata(config.reviewName, target);
   const job = createCompanionJob({
     prefix: "review",
@@ -837,7 +841,8 @@ async function handleReviewCommand(argv, config) {
         cwd,
         base: options.base,
         scope: options.scope,
-        model: options.model,
+        model,
+        effort,
         focusText,
         noBrowser: options["no-browser"],
         reviewName: config.reviewName,

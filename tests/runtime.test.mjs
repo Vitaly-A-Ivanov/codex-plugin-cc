@@ -684,7 +684,7 @@ test("review accepts the quoted raw argument style for built-in base-branch revi
   assert.match(result.stdout, /No material issues found/);
 });
 
-test("adversarial review investigates once and renders the structured verdict from the same thread", () => {
+test("adversarial review applies effort to both turns, investigates once and renders the structured verdict from the same thread", () => {
   const repo = makeTempDir();
   const binDir = makeTempDir();
   installFakeCodex(binDir);
@@ -695,7 +695,7 @@ test("adversarial review investigates once and renders the structured verdict fr
   run("git", ["commit", "-m", "init"], { cwd: repo });
   fs.writeFileSync(path.join(repo, "src", "app.js"), "export const value = items[0].id;\n");
 
-  const result = run("node", [SCRIPT, "adversarial-review"], { cwd: repo, env: buildEnv(binDir) });
+  const result = run("node", [SCRIPT, "adversarial-review", "--effort", "medium"], { cwd: repo, env: buildEnv(binDir) });
 
   assert.equal(result.status, 0, result.stderr);
   const state = JSON.parse(fs.readFileSync(path.join(binDir, "fake-codex-state.json"), "utf8"));
@@ -704,13 +704,14 @@ test("adversarial review investigates once and renders the structured verdict fr
   assert.equal(state.turnStarts.length, 2);
   assert.equal(state.threads.length, 1);
   const [investigation, verdict] = state.turnStarts;
+  assert.deepEqual([investigation.effort, verdict.effort], ["medium", "medium"]);
   assert.equal(investigation.threadId, verdict.threadId);
   assert.notEqual(investigation.turnId, verdict.turnId);
   assert.equal(investigation.outputSchema, null);
   const expectedSchema = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, "schemas", "review-output.schema.json"), "utf8"));
   assert.deepEqual(verdict.outputSchema, expectedSchema);
   assert.equal(result.stdout, [
-    "Model: gpt-5.4",
+    "Model: gpt-5.4 (effort medium)",
     "# Codex Adversarial Review",
     "",
     "Target: working tree diff",

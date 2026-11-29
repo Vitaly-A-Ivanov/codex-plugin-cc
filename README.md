@@ -107,6 +107,7 @@ Runs a **steerable** review that questions the chosen implementation and design.
 It can be used to pressure-test assumptions, tradeoffs, failure modes, and whether a different approach would have been safer or simpler.
 
 It uses the same review target selection as `/codex:review`, including `--base <ref>` for branch review.
+Use `--effort <level>` before the focus text to set the reasoning effort for both turns. It accepts the same model-specific levels as `/codex:task`.
 It also supports `--wait` and `--background`. Unlike `/codex:review`, it can take extra focus text after the flags.
 
 Use it when you want:
