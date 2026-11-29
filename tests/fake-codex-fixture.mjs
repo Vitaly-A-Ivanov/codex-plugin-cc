@@ -509,7 +509,7 @@ rl.on("line", (line) => {
 	        saveState(state);
 	        if (BEHAVIOR === "with-subagent-same-chunk") {
           heldOutput = JSON.stringify({ id: message.id, result: { turn: buildTurn(turnId) } }) + "\\n";
-        } else {
+        } else if (!BEHAVIOR.startsWith("missing-turn-id")) {
           const turn = buildTurn(turnId);
           if (BEHAVIOR === "reported-turn-selection") {
             Object.assign(turn, { model: "gpt-6.2-sol", reasoningEffort: "high" });
@@ -522,6 +522,23 @@ rl.on("line", (line) => {
             method: "turn/completed",
             params: { threadId: thread.id, turn: buildTurn(turnId, "failed", { message: "Investigation dependency failed." }) }
           });
+          break;
+        }
+
+        if (BEHAVIOR.startsWith("missing-turn-id")) {
+          const started = { method: "turn/started", params: { threadId: thread.id, turn: buildTurn(turnId) } };
+          if (BEHAVIOR.endsWith("buffered")) send(started);
+          send({ id: message.id, result: { turn: { status: "inProgress" } } });
+          setTimeout(() => {
+            if (!BEHAVIOR.endsWith("buffered")) send(started);
+            send({
+              method: "turn/completed",
+              params: { threadId: thread.id, turn: buildTurn("old-turn", "failed", { message: "Stale completion" }) }
+            });
+            emitTurnCompleted(thread.id, turnId, {
+              completed: { type: "agentMessage", id: "result", text: taskPayload(prompt), phase: "final_answer" }
+            });
+          }, 100);
           break;
         }
 
@@ -593,6 +610,7 @@ rl.on("line", (line) => {
         }
 
         if (
+          BEHAVIOR === "async-after-subagent" ||
           BEHAVIOR === "with-subagent" ||
           BEHAVIOR === "with-subagent-same-chunk" ||
           BEHAVIOR === "with-late-subagent-message" ||
@@ -686,6 +704,20 @@ rl.on("line", (line) => {
               }
             }
           });
+          if (BEHAVIOR === "async-after-subagent") {
+            send({
+              method: "item/completed",
+              params: {
+                threadId: thread.id,
+                turnId,
+                item: { type: "agentMessage", id: "async", text: "Async notice", phase: "final_answer", delivery: "async" }
+              }
+            });
+            emitTurnCompletedLater(thread.id, turnId, {
+              completed: { type: "agentMessage", id: "result", text: payload, phase: "final_answer" }
+            }, 650);
+            break;
+          }
           if (BEHAVIOR !== "with-late-subagent-message") {
             send({
               method: "item/completed",
@@ -699,6 +731,20 @@ rl.on("line", (line) => {
           if (BEHAVIOR !== "with-subagent-no-main-turn-completed") {
             send({ method: "turn/completed", params: { threadId: thread.id, turn: buildTurn(turnId, "completed") } });
           }
+          break;
+        }
+
+        if (BEHAVIOR === "delayed-turn-completion") {
+          send({ method: "turn/started", params: { threadId: thread.id, turn: buildTurn(turnId) } });
+          send({
+            method: "item/completed",
+            params: { threadId: thread.id, turnId, item: { type: "agentMessage", id: "result", text: payload, phase: "final_answer" } }
+          });
+          setTimeout(() => {
+            state.turnCompletedSent = true;
+            saveState(state);
+            send({ method: "turn/completed", params: { threadId: thread.id, turn: buildTurn(turnId, "completed") } });
+          }, 650);
           break;
         }
 

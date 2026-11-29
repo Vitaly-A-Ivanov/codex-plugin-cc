@@ -13,12 +13,12 @@ const SCRIPT = fileURLToPath(new URL("../plugins/codex/scripts/codex-companion.m
 
 test.before(() => clearClaudeSessionEnv(process.env));
 
-function setUp(t, behavior) {
+function setUp(t, behavior, { timeout, env: extraEnv } = {}) {
   const repo = makeTempDir();
   const binDir = makeTempDir();
   initGitRepo(repo);
   installFakeCodex(binDir, behavior);
-  const env = buildEnv(binDir);
+  const env = { ...buildEnv(binDir), ...extraEnv };
   const statePath = path.join(binDir, "fake-codex-state.json");
   t.after(async () => {
     await shutdownTestBroker(repo);
@@ -27,7 +27,7 @@ function setUp(t, behavior) {
   });
   return {
     repo,
-    command: (...args) => run(process.execPath, [SCRIPT, ...args], { cwd: repo, env }),
+    command: (...args) => run(process.execPath, [SCRIPT, ...args], { cwd: repo, env, timeout }),
     fakeState: () => fs.existsSync(statePath) ? JSON.parse(fs.readFileSync(statePath, "utf8")) : null
   };
 }
@@ -240,6 +240,33 @@ test("task omits the model line when both fields are unavailable", (t) => {
     assert.doesNotMatch(result.stdout, /^ *(?:Model|Effort):/m);
   }
 });
+
+const directAppServerEnv = { CODEX_COMPANION_APP_SERVER_ENDPOINT: "unix:/nonexistent/direct" };
+
+test("an async message does not finish the main turn after subagent work drains", (t) => {
+  const { command } = setUp(t, "async-after-subagent", { timeout: 5000, env: directAppServerEnv });
+  const result = command("task", "test async delivery");
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+  assert.match(result.stdout, /Handled the requested task/);
+  assert.doesNotMatch(result.stdout, /Async notice/);
+});
+
+test("a plain turn waits for turn/completed after its final answer", (t) => {
+  const { command, fakeState } = setUp(t, "delayed-turn-completion", { timeout: 5000, env: directAppServerEnv });
+  const result = command("task", "test delayed completion");
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+  assert.equal(fakeState().turnCompletedSent, true);
+});
+
+for (const behavior of ["missing-turn-id", "missing-turn-id-buffered"]) {
+  test("task adopts the turn ID from turn/started with " + behavior, (t) => {
+    const { command, fakeState, repo } = setUp(t, behavior, { timeout: 5000, env: directAppServerEnv });
+    const result = command("task", "test missing turn ID");
+    assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+    assert.match(result.stdout, /Handled the requested task/);
+    assert.equal(listJobs(repo)[0].turnId, fakeState().lastTurnStart.turnId);
+  });
+}
 
 test("review-plan sends the fixed read-only prompt for a single plan", (t) => {
   const { repo, command, fakeState } = setUp(t);

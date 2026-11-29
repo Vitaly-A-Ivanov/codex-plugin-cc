@@ -23,6 +23,7 @@
  *   selection: ModelSelection,
  *   completed: boolean,
  *   finalAnswerSeen: boolean,
+ *   subagentWorkSeen: boolean,
  *   requireCompletion: boolean,
  *   pendingCollaborations: Set<string>,
  *   activeSubagentTurns: Set<string>,
@@ -346,6 +347,7 @@ function createTurnCaptureState(threadId, options = {}) {
     selection: { ...options.selection },
     completed: false,
     finalAnswerSeen: false,
+    subagentWorkSeen: false,
     requireCompletion: Boolean(options.requireCompletion),
     pendingCollaborations: new Set(),
     activeSubagentTurns: new Set(),
@@ -398,7 +400,10 @@ function completeTurn(state, turn = null, options = {}) {
 }
 
 function scheduleInferredCompletion(state) {
-  if (state.requireCompletion || state.completed || state.finalTurn || !state.finalAnswerSeen) {
+  // A plain turn must receive turn/completed. This fallback covers missing
+  // parent completion after subagent work has drained.
+  if (state.requireCompletion || state.completed || state.finalTurn ||
+      !state.finalAnswerSeen || !state.subagentWorkSeen) {
     return;
   }
 
@@ -433,6 +438,7 @@ function belongsToTurn(state, message) {
 function recordItem(state, item, lifecycle, threadId = null) {
   if (item.type === "collabAgentToolCall") {
     if (!threadId || threadId === state.threadId) {
+      state.subagentWorkSeen = true;
       if (lifecycle === "started" || item.status === "inProgress") {
         state.pendingCollaborations.add(item.id);
       } else if (lifecycle === "completed") {
@@ -452,7 +458,7 @@ function recordItem(state, item, lifecycle, threadId = null) {
       text: item.text ?? ""
     });
     if (item.text) {
-      if (!threadId || threadId === state.threadId) {
+      if ((!threadId || threadId === state.threadId) && item.delivery !== "async") {
         state.lastAgentMessage = item.text;
         if (lifecycle === "completed" && item.phase === "final_answer") {
           state.finalAnswerSeen = true;
@@ -464,7 +470,7 @@ function recordItem(state, item, lifecycle, threadId = null) {
         emitLogEvent(state.onProgress, {
           message: sourceLabel ? `Subagent ${sourceLabel}: ${shorten(item.text, 96)}` : `Assistant message captured: ${shorten(item.text, 96)}`,
           stderrMessage: null,
-          phase: item.phase === "final_answer" ? "finalizing" : null,
+          phase: item.phase === "final_answer" && item.delivery !== "async" ? "finalizing" : null,
           logTitle: sourceLabel ? `Subagent ${sourceLabel} message` : "Assistant message",
           logBody: item.text
         });
@@ -534,6 +540,7 @@ function applyTurnNotification(state, message) {
       registerThread(state, message.params.threadId);
       state.threadTurnIds.set(message.params.threadId, message.params.turn.id);
       if (isMainTurn) {
+        state.turnId ??= message.params.turn.id;
         Object.assign(state.selection, readModelSelection(message.params.turn));
       } else {
         state.activeSubagentTurns.add(message.params.threadId);
@@ -592,12 +599,9 @@ async function captureTurn(client, threadId, startRequest, options = {}) {
   const state = createTurnCaptureState(threadId, options);
   const previousHandler = client.notificationHandler;
 
-  client.setNotificationHandler((message) => {
-    if (!state.turnId) {
-      state.bufferedNotifications.push(message);
-      return;
-    }
+  let startResponded = false;
 
+  function handleNotification(message) {
     if (message.method === "thread/started" || message.method === "thread/name/updated") {
       applyTurnNotification(state, message);
       return;
@@ -611,6 +615,14 @@ async function captureTurn(client, threadId, startRequest, options = {}) {
     }
 
     applyTurnNotification(state, message);
+  }
+
+  client.setNotificationHandler((message) => {
+    if (startResponded) {
+      handleNotification(message);
+    } else {
+      state.bufferedNotifications.push(message);
+    }
   });
 
   try {
@@ -621,16 +633,9 @@ async function captureTurn(client, threadId, startRequest, options = {}) {
     if (state.turnId) {
       state.threadTurnIds.set(state.threadId, state.turnId);
     }
+    startResponded = true;
     for (const message of state.bufferedNotifications) {
-      // Same as the live handler: subagent threads are not registered yet, so names must not be dropped here.
-      if (message.method === "thread/started" || message.method === "thread/name/updated" ||
-          belongsToTurn(state, message)) {
-        applyTurnNotification(state, message);
-      } else {
-        if (previousHandler) {
-          previousHandler(message);
-        }
-      }
+      handleNotification(message);
     }
     state.bufferedNotifications.length = 0;
 
