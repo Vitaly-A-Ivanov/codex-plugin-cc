@@ -42,6 +42,7 @@ import path from "node:path";
 import { readJsonFile } from "./fs.mjs";
 import { BROKER_BUSY_RPC_CODE, BROKER_ENDPOINT_ENV, CodexAppServerClient } from "./app-server.mjs";
 import { loadBrokerSession } from "./broker-lifecycle.mjs";
+import { codexChildEnv, codexInvocation, resolveCodexBinary } from "./codex-binary.mjs";
 import { binaryAvailable } from "./process.mjs";
 
 const SERVICE_NAME = "claude_code_codex_plugin";
@@ -883,23 +884,33 @@ async function getCodexAuthStatusFromClient(client, cwd) {
   }
 }
 
-export function getCodexAvailability(cwd) {
-  const versionStatus = binaryAvailable("codex", ["--version"], { cwd });
-  if (!versionStatus.available) {
-    return versionStatus;
+export function getCodexAvailability(cwd, env = process.env) {
+  let binary;
+  try {
+    binary = resolveCodexBinary({ env });
+  } catch (error) {
+    return { available: false, detail: error.message };
   }
 
-  const appServerStatus = binaryAvailable("codex", ["app-server", "--help"], { cwd });
+  const { command, shell } = codexInvocation(binary.path);
+  const appServerStatus = binaryAvailable(command, ["app-server", "--help"], {
+    cwd,
+    env: codexChildEnv(env),
+    shell
+  });
+  const detail = `codex-cli ${binary.version} at ${binary.path} (${binary.source})`;
   if (!appServerStatus.available) {
     return {
+      ...binary,
       available: false,
-      detail: `${versionStatus.detail}; advanced runtime unavailable: ${appServerStatus.detail}`
+      detail: `${detail}; advanced runtime unavailable: ${appServerStatus.detail}`
     };
   }
 
   return {
+    ...binary,
     available: true,
-    detail: `${versionStatus.detail}; advanced runtime available`
+    detail: `${detail}; advanced runtime available`
   };
 }
 
@@ -923,7 +934,7 @@ export function getSessionRuntimeStatus(env = process.env, cwd = process.cwd()) 
 }
 
 export async function getCodexAuthStatus(cwd, options = {}) {
-  const availability = getCodexAvailability(cwd);
+  const availability = getCodexAvailability(cwd, options.env);
   if (!availability.available) {
     return {
       available: false,

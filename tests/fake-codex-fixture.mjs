@@ -4,7 +4,7 @@ import process from "node:process";
 
 import { writeExecutable } from "./helpers.mjs";
 
-export function installFakeCodex(binDir, behavior = "review-ok") {
+export function installFakeCodex(binDir, behavior = "review-ok", { version = "0.170.0" } = {}) {
   const statePath = path.join(binDir, "fake-codex-state.json");
   const scriptPath = path.join(binDir, "codex");
   const source = `#!/usr/bin/env node
@@ -249,7 +249,11 @@ function taskPayload(prompt, resume) {
 
 const args = process.argv.slice(2);
 if (args[0] === "--version") {
-  console.log("codex-cli test");
+  const version = ${JSON.stringify(version)};
+  if (version === null) {
+    process.exit(1);
+  }
+  console.log("codex-cli " + version);
   process.exit(0);
 }
 if (args[0] === "app-server" && args[1] === "--help") {
@@ -272,6 +276,8 @@ if (args[0] !== "app-server") {
 }
 const bootState = loadState();
 bootState.appServerStarts = (bootState.appServerStarts || 0) + 1;
+bootState.envKeysSeen = ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"]
+  .filter((key) => Object.hasOwn(process.env, key));
 saveState(bootState);
 
 const rl = readline.createInterface({ input: process.stdin });
@@ -649,10 +655,13 @@ rl.on("line", (line) => {
   }
 }
 
-export function buildEnv(binDir) {
-  const sep = process.platform === "win32" ? ";" : ":";
+export function buildEnv(binDir, codexHome = path.join(binDir, "codex-home")) {
+  fs.mkdirSync(codexHome, { recursive: true });
+  fs.writeFileSync(path.join(codexHome, "auth.json"), '{"auth_mode":"chatgpt"}');
   return {
     ...process.env,
-    PATH: `${binDir}${sep}${process.env.PATH}`
+    PATH: `${binDir}${path.delimiter}${process.env.PATH}`,
+    CODEX_HOME: codexHome,
+    CODEX_COMPANION_CODEX_BIN: path.join(binDir, process.platform === "win32" ? "codex.cmd" : "codex")
   };
 }

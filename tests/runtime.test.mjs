@@ -31,15 +31,20 @@ async function waitFor(predicate, { timeoutMs = 5000, intervalMs = 50 } = {}) {
 test("setup reports ready when fake codex is installed and authenticated", () => {
   const binDir = makeTempDir();
   installFakeCodex(binDir);
+  const env = buildEnv(binDir);
 
   const result = run("node", [SCRIPT, "setup", "--json"], {
     cwd: ROOT,
-    env: buildEnv(binDir)
+    env
   });
 
   assert.equal(result.status, 0);
   const payload = JSON.parse(result.stdout);
   assert.equal(payload.ready, true);
+  assert.equal(payload.signIn.mode, "chatgpt");
+  assert.equal(payload.codex.path, env.CODEX_COMPANION_CODEX_BIN);
+  assert.equal(payload.codex.version, "0.170.0");
+  assert.equal(payload.codex.source, "pin");
   assert.match(payload.codex.detail, /advanced runtime available/);
   assert.equal(payload.sessionRuntime.mode, "direct");
 });
@@ -52,7 +57,7 @@ test("setup is ready without npm when Codex is already installed and authenticat
   const result = run("node", [SCRIPT, "setup", "--json"], {
     cwd: ROOT,
     env: {
-      ...process.env,
+      ...buildEnv(binDir),
       PATH: binDir
     }
   });
@@ -65,22 +70,27 @@ test("setup is ready without npm when Codex is already installed and authenticat
   assert.equal(payload.auth.loggedIn, true);
 });
 
-test("setup trusts app-server API key auth even when login status alone would fail", () => {
+test("setup reports not ready when Codex is signed in with an API key", () => {
   const binDir = makeTempDir();
   installFakeCodex(binDir, "api-key-account-only");
+  const env = buildEnv(binDir);
+  fs.writeFileSync(path.join(env.CODEX_HOME, "auth.json"), '{"auth_mode":"apikey"}');
 
   const result = run("node", [SCRIPT, "setup", "--json"], {
     cwd: ROOT,
-    env: buildEnv(binDir)
+    env
   });
 
   assert.equal(result.status, 0, result.stderr);
   const payload = JSON.parse(result.stdout);
-  assert.equal(payload.ready, true);
+  assert.equal(payload.ready, false);
+  assert.equal(payload.signIn.mode, "apikey");
   assert.equal(payload.auth.loggedIn, true);
   assert.equal(payload.auth.authMethod, "apiKey");
   assert.equal(payload.auth.source, "app-server");
   assert.match(payload.auth.detail, /API key configured \(unverified\)/);
+  assert.match(payload.nextSteps.join("\n"), /codex login.*ChatGPT sign-in/);
+  assert.doesNotMatch(payload.nextSteps.join("\n"), /--with-api-key/);
 });
 
 test("setup is ready when the active provider does not require OpenAI login", () => {
@@ -193,6 +203,53 @@ test("task runs without auth preflight so Codex can refresh an expired session",
   assert.match(result.stdout, /Handled the requested task/);
 });
 
+test("task removes API key variables before starting Codex", () => {
+  const repo = makeTempDir();
+  const binDir = makeTempDir();
+  installFakeCodex(binDir);
+  initGitRepo(repo);
+
+  const result = run("node", [SCRIPT, "task", "check clean env"], {
+    cwd: repo,
+    env: {
+      ...buildEnv(binDir),
+      OPENAI_API_KEY: "x",
+      CODEX_API_KEY: "y",
+      CODEX_ACCESS_TOKEN: "z"
+    }
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  const state = JSON.parse(fs.readFileSync(path.join(binDir, "fake-codex-state.json"), "utf8"));
+  assert.deepEqual(state.envKeysSeen, []);
+});
+
+test("task and both review commands refuse API key sign-in before starting Codex", () => {
+  const repo = makeTempDir();
+  const binDir = makeTempDir();
+  installFakeCodex(binDir);
+  initGitRepo(repo);
+  fs.writeFileSync(path.join(repo, "README.md"), "hello\n");
+  run("git", ["add", "README.md"], { cwd: repo });
+  run("git", ["commit", "-m", "init"], { cwd: repo });
+  fs.writeFileSync(path.join(repo, "README.md"), "hello again\n");
+  const env = buildEnv(binDir);
+  fs.writeFileSync(path.join(env.CODEX_HOME, "auth.json"), '{"auth_mode":"apikey"}');
+
+  for (const args of [
+    ["task", "check sign-in"],
+    ["task", "--background", "check sign-in"],
+    ["review"],
+    ["adversarial-review"]
+  ]) {
+    const result = run("node", [SCRIPT, ...args], { cwd: repo, env });
+
+    assert.notEqual(result.status, 0, args.join(" "));
+    assert.match(result.stderr, /must be signed in with ChatGPT.*codex login/);
+  }
+  assert.equal(fs.existsSync(path.join(binDir, "fake-codex-state.json")), false);
+});
+
 test("transfer delegates the current Claude session directly to native import", () => {
   const home = makeTempDir();
   const repo = path.join(home, "repo");
@@ -218,9 +275,8 @@ test("transfer delegates the current Claude session directly to native import", 
   const result = run("node", [SCRIPT, "transfer", "--json"], {
     cwd: repo,
     env: {
-      ...buildEnv(binDir),
+      ...buildEnv(binDir, path.join(home, ".codex")),
       HOME: home,
-      CODEX_HOME: path.join(home, ".codex"),
       CODEX_COMPANION_TRANSCRIPT_PATH: sourcePath
     }
   });
@@ -263,9 +319,8 @@ test("transfer reports an actionable upgrade error when native import is unsuppo
   const result = run("node", [SCRIPT, "transfer", "--source", sourcePath, "--json"], {
     cwd: repo,
     env: {
-      ...buildEnv(binDir),
-      HOME: home,
-      CODEX_HOME: path.join(home, ".codex")
+      ...buildEnv(binDir, path.join(home, ".codex")),
+      HOME: home
     }
   });
 
@@ -293,9 +348,8 @@ test("transfer fails visibly when native import completes without a ledger recor
   const result = run("node", [SCRIPT, "transfer", "--source", sourcePath], {
     cwd: repo,
     env: {
-      ...buildEnv(binDir),
-      HOME: home,
-      CODEX_HOME: path.join(home, ".codex")
+      ...buildEnv(binDir, path.join(home, ".codex")),
+      HOME: home
     }
   });
 
@@ -2063,20 +2117,22 @@ test("stop hook allows the stop when the review gate is enabled and the stop-tim
 
 test("stop hook does not block when Codex is unavailable even if the review gate is enabled", () => {
   const repo = makeTempDir();
+  const env = buildEnv(makeTempDir());
   initGitRepo(repo);
   fs.writeFileSync(path.join(repo, "README.md"), "hello\n");
   run("git", ["add", "README.md"], { cwd: repo });
   run("git", ["commit", "-m", "init"], { cwd: repo });
 
   const setup = run(process.execPath, [SCRIPT, "setup", "--enable-review-gate", "--json"], {
-    cwd: repo
+    cwd: repo,
+    env
   });
   assert.equal(setup.status, 0, setup.stderr);
 
   const allowed = run(process.execPath, [STOP_HOOK], {
     cwd: repo,
     env: {
-      ...process.env,
+      ...env,
       PATH: ""
     },
     input: JSON.stringify({ cwd: repo })
@@ -2238,9 +2294,12 @@ test("status reports shared session runtime when a lazy broker is active", () =>
 test("setup and status honor --cwd when reading shared session runtime", () => {
   const targetWorkspace = makeTempDir();
   const invocationWorkspace = makeTempDir();
+  const binDir = makeTempDir();
+  installFakeCodex(binDir);
+  const endpoint = `unix:${path.join(targetWorkspace, "fake-broker.sock")}`;
 
   saveBrokerSession(targetWorkspace, {
-    endpoint: "unix:/tmp/fake-broker.sock"
+    endpoint
   });
 
   const status = run("node", [SCRIPT, "status", "--cwd", targetWorkspace], {
@@ -2250,10 +2309,11 @@ test("setup and status honor --cwd when reading shared session runtime", () => {
   assert.match(status.stdout, /Session runtime: shared session/);
 
   const setup = run("node", [SCRIPT, "setup", "--cwd", targetWorkspace, "--json"], {
-    cwd: invocationWorkspace
+    cwd: invocationWorkspace,
+    env: buildEnv(binDir)
   });
   assert.equal(setup.status, 0, setup.stderr);
   const payload = JSON.parse(setup.stdout);
   assert.equal(payload.sessionRuntime.mode, "shared");
-  assert.equal(payload.sessionRuntime.endpoint, "unix:/tmp/fake-broker.sock");
+  assert.equal(payload.sessionRuntime.endpoint, endpoint);
 });

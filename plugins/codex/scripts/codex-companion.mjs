@@ -26,6 +26,7 @@ import { readStdinIfPiped } from "./lib/fs.mjs";
 import { collectReviewContext, ensureGitRepository, resolveReviewTarget } from "./lib/git.mjs";
 import { binaryAvailable, terminateProcessTree } from "./lib/process.mjs";
 import { loadPromptTemplate, interpolateTemplate } from "./lib/prompts.mjs";
+import { assertSubscriptionSignIn, readSignInMode } from "./lib/signin.mjs";
 import {
   generateJobId,
   getConfig,
@@ -185,26 +186,28 @@ async function buildSetupReport(cwd, actionsTaken = []) {
   const npmStatus = binaryAvailable("npm", ["--version"], { cwd });
   const codexStatus = getCodexAvailability(cwd);
   const authStatus = await getCodexAuthStatus(cwd);
+  const signIn = { mode: readSignInMode() };
   const config = getConfig(workspaceRoot);
 
   const nextSteps = [];
   if (!codexStatus.available) {
     nextSteps.push("Install Codex with `npm install -g @openai/codex`.");
   }
-  if (codexStatus.available && !authStatus.loggedIn && authStatus.requiresOpenaiAuth) {
-    nextSteps.push("Run `!codex login`.");
-    nextSteps.push("If browser login is blocked, retry with `!codex login --device-auth` or `!codex login --with-api-key`.");
+  if (codexStatus.available && (signIn.mode !== "chatgpt" || (!authStatus.loggedIn && authStatus.requiresOpenaiAuth))) {
+    nextSteps.push("Run `!codex login` yourself and choose ChatGPT sign-in.");
+    nextSteps.push("If browser login is blocked, retry with `!codex login --device-auth`.");
   }
   if (!config.stopReviewGate) {
     nextSteps.push("Optional: run `/codex:setup --enable-review-gate` to require a fresh review before stop.");
   }
 
   return {
-    ready: nodeStatus.available && codexStatus.available && authStatus.loggedIn,
+    ready: nodeStatus.available && codexStatus.available && authStatus.loggedIn && signIn.mode === "chatgpt",
     node: nodeStatus,
     npm: npmStatus,
     codex: codexStatus,
     auth: authStatus,
+    signIn,
     sessionRuntime: getSessionRuntimeStatus(process.env, workspaceRoot),
     reviewGateEnabled: Boolean(config.stopReviewGate),
     actionsTaken,
@@ -356,6 +359,7 @@ async function resolveLatestTrackedTaskThread(cwd, options = {}) {
 }
 
 async function executeReviewRun(request) {
+  assertSubscriptionSignIn();
   ensureCodexAvailable(request.cwd);
   ensureGitRepository(request.cwd);
 
@@ -459,6 +463,7 @@ async function executeReviewRun(request) {
 
 
 async function executeTaskRun(request) {
+  assertSubscriptionSignIn();
   const workspaceRoot = resolveWorkspaceRoot(request.cwd);
   ensureCodexAvailable(request.cwd);
 
@@ -786,6 +791,7 @@ async function handleTask(argv) {
   });
 
   if (options.background) {
+    assertSubscriptionSignIn();
     ensureCodexAvailable(cwd);
     requireTaskRequest(prompt, resumeLast);
 
