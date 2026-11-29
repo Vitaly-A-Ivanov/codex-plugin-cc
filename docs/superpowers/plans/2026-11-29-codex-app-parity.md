@@ -199,4 +199,25 @@ Result (29 Nov): `LINK_STYLE = app-link`. `codex://threads/<id>` opened the plug
 - [ ] **Step 2 (go-ahead):** uninstall `codex@openai-codex`; add this fork as a marketplace through the plugin manager and install it; `/codex:setup` shows ready, ChatGPT sign-in, chosen Codex program, browser configured, and lists the old brokers; run `--stop-stale` only after the user agrees.
 - [ ] **Step 3:** run spec section 11 checks: local ones by Claude; FONT worktree job, Chrome page read, Mac app click and `codex update` each after the user's go-ahead; Send in the app by the user. Record pass/fail below.
 
-Results: ____
+Results (29 Nov 2026):
+
+- Step 1 done: `@playwright/mcp@0.0.86` installed globally under Node 25.2.1, run through a private wrapper
+  script outside the repo; the user installed the Playwright Extension and the token is in a `0600` file;
+  setup reports `browser: configured`.
+- Step 2 done: `codex@openai-codex` uninstalled, the fork installed as `codex@vitaliy-codex`; setup reports
+  ready, ChatGPT sign-in, the app's bundled Codex, no running brokers.
+- Chrome read (go-ahead given): **pass** after two fixes. A `task --read-only` job called
+  `playwright/browser_evaluate` and it completed in the user's Chrome. Fixes found on the way:
+  1. Codex refused the call: "MCP tool call requires approval, but approval policy is never". MCP tools
+     default to approval mode `auto`, which needs approval for tools not marked read-only. The browser
+     thread config now sets `default_tools_approval_mode = "approve"` (matches the decision that the
+     browser is on for every job).
+  2. Playwright said the extension was "not found": macOS blocks reading Chrome's profile folder for
+     processes started from Claude, and Playwright treats the failed read as "not installed". The wrapper
+     script passes `--executable-path` to Chrome, which skips that folder scan; Chrome then opens the
+     extension's connect page in the running window (last-used profile).
+  With a token, the extension gives Codex a new blank tab rather than an existing one, so the title read
+  was empty (`about:blank`). Which Chrome profile it used is not yet confirmed.
+- Token leak check: **pass**. The token is in none of `~/.codex/sessions`, `~/.codex/log`, Codex's
+  databases, `~/.claude/plugins/data`, `~/.codex-companion` (apart from its own file) or the scratchpad.
+- Not yet run: FONT worktree job, Mac app click, `--in-app` hand-off, `codex update`.

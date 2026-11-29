@@ -34,6 +34,7 @@ test("browser settings use the home folder and default to extension mode", (t) =
   const browser = config["mcp_servers.playwright"];
   assert.equal(browser.command, command);
   assert.deepEqual(browser.args, ["--extension"]);
+  assert.equal(browser.default_tools_approval_mode, "approve", "Jobs run with approval never, so browser tools must be pre-approved.");
   assert.deepEqual(Object.keys(browser.env), ["PLAYWRIGHT_MCP_EXTENSION_TOKEN"]);
   assert.ok(browser.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN === TOKEN, "The MCP must receive the token from the file.");
   assert.equal(BROWSER_DEVELOPER_INSTRUCTIONS, "A Playwright browser connected to the user's signed-in Chrome is available. Do not submit forms, send messages, buy, delete or change data in the browser unless the task explicitly asks for it.");

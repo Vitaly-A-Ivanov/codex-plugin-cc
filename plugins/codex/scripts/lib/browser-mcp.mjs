@@ -77,7 +77,13 @@ function inspectBrowser(settings) {
   if (!token) {
     return { status: "token file problem", detail: "Use a readable, nonempty token file with permissions 0600.", config: null };
   }
-  return { status: "configured", config: { "mcp_servers.playwright": { command, args, env: { [TOKEN_ENV]: token } } } };
+  return { status: "configured", config: { "mcp_servers.playwright": {
+    command,
+    args,
+    env: { [TOKEN_ENV]: token },
+    // Jobs run with approval "never", which refuses any MCP call that needs approval.
+    default_tools_approval_mode: "approve"
+  } } };
 }
 
 export function buildBrowserThreadConfig(settings) {
