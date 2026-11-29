@@ -18,6 +18,9 @@ Date: 29 Nov 2026
 - **Adopted the same day:** the effort display fix (`2e3d420`), #465 (`e90749e`), #843/#853/#809
   (`f93a471`), #302 requests and #710 terminal errors (`75d72b7`), #491/#355/#749 (`cc518cc`) and #707
   (`f3b8235`), each adapted to this fork and written test-first by Codex, reviewed by Claude.
+- **Second batch, same day:** #547 (`6558687`), #677 (`81f2263`), #429 (`5beabc0`), #774 (`a7feda6`),
+  #683 (`b83b999`), #840 (`03e126f`), #658 (`1bb7f9a`), the #462 `codex-reviewer` agent (`c4d54b1`) and #560
+  `--session-context` with secret redaction (`b63d9e9`).
 
 ---
 
