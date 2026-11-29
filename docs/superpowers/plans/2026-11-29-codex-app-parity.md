@@ -220,4 +220,7 @@ Results (29 Nov 2026):
   was empty (`about:blank`). Which Chrome profile it used is not yet confirmed.
 - Token leak check: **pass**. The token is in none of `~/.codex/sessions`, `~/.codex/log`, Codex's
   databases, `~/.claude/plugins/data`, `~/.codex-companion` (apart from its own file) or the scratchpad.
-- Not yet run: FONT worktree job, Mac app click, `--in-app` hand-off, `codex update`.
+- Mac app click (go-ahead given): **pass**. A plugin job (default permissions from `config.toml`) used
+  Codex's own computer-use tool (`cua_repl` `js`, 4 calls, no shell commands) to open Calculator's
+  About window and read "Version 12.0 (225)", which matches Calculator's `Info.plist`. No changes needed.
+- Not yet run: FONT worktree job, `--in-app` hand-off, `codex update`.
