@@ -343,7 +343,17 @@ export function renderTaskResult(parsedResult, meta) {
   const rawOutput = typeof parsedResult?.rawOutput === "string" ? parsedResult.rawOutput : "";
   const message = rawOutput || String(parsedResult?.failureMessage ?? "").trim() || "Codex did not return a final message.";
   const output = message.endsWith("\n") ? message : `${message}\n`;
-  return appendTaskChat(output, meta?.threadId);
+  const chatOutput = appendTaskChat(output, meta?.threadId);
+  const appChat = meta?.appChat;
+  if (!appChat?.cwd) {
+    return chatOutput;
+  }
+
+  const folder = `\nApp chat folder: ${appChat.cwd}\n`;
+  const warning = appChat.cwd === appChat.requestedCwd
+    ? ""
+    : `Warning: The app chat folder differs from the requested folder (${appChat.requestedCwd}).\n`;
+  return chatOutput + folder + warning;
 }
 
 export function renderStatusReport(report) {
@@ -415,6 +425,9 @@ export function renderStoredJobResult(job, storedJob) {
   const threadId = storedJob?.threadId ?? job.threadId ?? null;
   const resumeCommand = threadId ? `codex resume ${threadId}` : null;
   const isTask = job.jobClass === "task" || job.kind === "task";
+  if (isTask && storedJob?.result?.appChat) {
+    return renderTaskResult(storedJob.result, { threadId, appChat: storedJob.result.appChat });
+  }
   const rawOutput =
     (isStructuredReviewStoredResult(storedJob) && storedJob?.rendered) ||
     (typeof storedJob?.result?.rawOutput === "string" && storedJob.result.rawOutput) ||

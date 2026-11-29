@@ -1221,6 +1221,72 @@ test("task --background enqueues a detached worker and exposes per-job status", 
   assert.match(resultPayload.storedJob.rendered, /Handled the requested task/);
 });
 
+for (const flags of [[], ["--background"]]) {
+  test(`task --in-app opens and tracks a new Desktop chat ${flags.length ? "with" : "without"} --background`, {
+    skip: process.platform === "win32"
+  }, async () => {
+    const cwd = makeTempDir();
+    const appCwd = makeTempDir();
+    const binDir = makeTempDir();
+    installFakeCodex(binDir);
+    const env = buildEnv(binDir);
+    const openCommand = path.join(binDir, "stub opener.mjs");
+    const argsFile = path.join(binDir, "opener-args.json");
+    const sessionFile = path.join(env.CODEX_HOME, "sessions", "2026", "11", "29", "rollout-desktop.jsonl");
+    fs.mkdirSync(path.dirname(sessionFile), { recursive: true });
+    writeExecutable(path.join(binDir, "open"), "#!/bin/sh\nexit 1\n");
+    writeExecutable(openCommand, `#!/usr/bin/env node
+import fs from "node:fs";
+const args = process.argv.slice(2);
+fs.writeFileSync(${JSON.stringify(argsFile)}, JSON.stringify(args));
+const records = [
+  { type: "session_meta", payload: { originator: "Codex Desktop", cwd: ${JSON.stringify(appCwd)}, id: "desktop-thread" } },
+  { type: "response_item", payload: { type: "message", role: "user", content: [
+    { type: "input_text", text: new URL(args[0]).searchParams.get("prompt") }
+  ] } },
+  { type: "event_msg", payload: { type: "task_complete", last_agent_message: "Finished in the app." } }
+];
+fs.writeFileSync(${JSON.stringify(sessionFile)}, records.map((record) => JSON.stringify(record)).join("\\n") + "\\n");
+`);
+    env.CODEX_COMPANION_OPEN_COMMAND = openCommand;
+    const cli = (...args) => run("node", [SCRIPT, ...args, "--cwd", cwd], { cwd: binDir, env });
+
+    const launched = cli("task", "--in-app", ...flags, "--json", "x");
+    assert.equal(launched.status, 0, launched.stderr);
+    const { jobId, status } = JSON.parse(launched.stdout);
+    assert.equal(status, "queued");
+
+    const waited = cli("status", jobId, "--wait", "--timeout-ms", "5000", "--poll-interval-ms", "100", "--json");
+    assert.equal(waited.status, 0, waited.stderr);
+    assert.equal(JSON.parse(waited.stdout).job.status, "completed");
+
+    const args = JSON.parse(fs.readFileSync(argsFile, "utf8"));
+    assert.equal(args.length, 1);
+    assert.equal(new URL(args[0]).searchParams.get("prompt"), `x\n\n[codex-companion:${jobId}]`);
+    assert.equal(fs.existsSync(path.join(binDir, "fake-codex-state.json")), false);
+
+    const result = cli("result", jobId);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Finished in the app\./);
+    assert.match(result.stdout, /Codex chat: codex:\/\/threads\/desktop-thread/);
+    assert.ok(result.stdout.includes(`App chat folder: ${appCwd}`));
+    assert.match(result.stdout, /Warning:.*differs.*requested/i);
+    assert.ok(result.stdout.includes(cwd));
+  });
+}
+
+test("task --in-app rejects both resume flags", () => {
+  const cwd = makeTempDir();
+  installFakeCodex(cwd);
+  const env = { ...buildEnv(cwd), CODEX_COMPANION_OPEN_COMMAND: path.join(cwd, "unused-opener") };
+
+  for (const flag of ["--resume-last", "--resume"]) {
+    const result = run("node", [SCRIPT, "task", "--in-app", flag, "x"], { cwd, env });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /--in-app.*--resume-last/);
+  }
+});
+
 test("review rejects focus text because it is native-review only", () => {
   const repo = makeTempDir();
   const binDir = makeTempDir();

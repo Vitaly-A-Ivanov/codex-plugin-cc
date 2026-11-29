@@ -139,7 +139,9 @@ Use it when you want Codex to:
 
 It supports `--background`, `--wait`, `--resume`, and `--fresh`. If you omit `--resume` and `--fresh`, the plugin can offer to continue the latest rescue thread for this repo.
 
-Tasks use the sandbox and approval settings from Codex's `config.toml` by default. Use `task --read-only` in the companion CLI to prevent file changes. The old `--write` option is accepted for compatibility and has no effect.
+Tasks use the sandbox and approval settings from Codex's `config.toml` by default. Use `task --read-only` in the companion CLI to prevent file changes in CLI jobs. The old `--write` option is accepted for compatibility and has no effect.
+
+Use `/codex:rescue --in-app` or `task --in-app` to open a new chat with your prompt in the Codex app. Check the folder, model, effort, and permissions in the app, then press Send. The plugin tracks the chat as a background job for up to two hours. The result reports the folder the app used and warns if it differs from the requested folder. Start a fresh chat when using `--in-app`. The resume flags are unavailable for this option.
 
 Examples:
 
@@ -150,6 +152,7 @@ Examples:
 /codex:rescue --model gpt-5.4-mini --effort medium investigate the flaky integration test
 /codex:rescue --model spark fix the issue quickly
 /codex:rescue --background investigate the regression
+/codex:rescue --in-app investigate the regression
 ```
 
 You can also just ask for a task to be delegated to Codex:

@@ -6,6 +6,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+import { runAppHandoff } from "./lib/app-handoff.mjs";
 import { parseArgs, splitRawArgumentString } from "./lib/args.mjs";
 import { collectBrokerReport } from "./lib/broker-scan.mjs";
 import { getBrowserStatus, updateBrowserSettings } from "./lib/browser-mcp.mjs";
@@ -83,13 +84,14 @@ function printUsage() {
       "  node scripts/codex-companion.mjs setup [--browser-command <path> --browser-token-file <path> | --disable-browser]",
       "  node scripts/codex-companion.mjs review [--wait|--background] [--base <ref>] [--scope <auto|working-tree|branch>]",
       "  node scripts/codex-companion.mjs adversarial-review [--wait|--background] [--base <ref>] [--scope <auto|working-tree|branch>] [focus text]",
-      "  node scripts/codex-companion.mjs task [--background] [--read-only] [--resume-last|--resume|--fresh] [--model <model|spark>] [--effort <level>] [prompt]",
+      "  node scripts/codex-companion.mjs task [--background] [--read-only] [--in-app|--resume-last|--resume|--fresh] [--model <model|spark>] [--effort <level>] [prompt]",
       "  node scripts/codex-companion.mjs transfer [--source <claude-jsonl>] [--json]",
       "  node scripts/codex-companion.mjs status [job-id] [--all] [--json]",
       "  node scripts/codex-companion.mjs result [job-id] [--json]",
       "  node scripts/codex-companion.mjs cancel [job-id] [--json]",
       "",
-      "Tasks follow Codex permissions by default. Use --read-only to prevent file changes.",
+      "Tasks follow Codex permissions by default. Use --read-only to prevent file changes in CLI jobs.",
+      "Use --in-app to open a new Codex app chat. Press Send in the app to start the background job.",
       "Effort levels depend on the model. Sol levels include low, medium, high, xhigh, max, ultra."
     ].join("\n")
   );
@@ -573,8 +575,9 @@ function buildTaskRunMetadata({ prompt, resumeLast = false }) {
   };
 }
 
-function renderQueuedTaskLaunch(payload) {
-  return `${payload.title} started in the background as ${payload.jobId}. Check /codex:status ${payload.jobId} for progress.\n`;
+function renderQueuedTaskLaunch(payload, inApp) {
+  const appInstruction = inApp ? " Check the folder and settings, then press Send in the Codex app." : "";
+  return `${payload.title} started in the background as ${payload.jobId}.${appInstruction} Check /codex:status ${payload.jobId} for progress.\n`;
 }
 
 function getJobKindLabel(kind, jobClass) {
@@ -621,7 +624,7 @@ function buildTaskJob(workspaceRoot, taskMetadata, readOnly) {
   });
 }
 
-function buildTaskRequest({ cwd, model, effort, prompt, readOnly, resumeLast, jobId }) {
+function buildTaskRequest({ cwd, model, effort, prompt, readOnly, resumeLast, jobId, inApp }) {
   return {
     cwd,
     model,
@@ -629,7 +632,8 @@ function buildTaskRequest({ cwd, model, effort, prompt, readOnly, resumeLast, jo
     prompt,
     readOnly,
     resumeLast,
-    jobId
+    jobId,
+    ...(inApp ? { inApp } : {})
   };
 }
 
@@ -783,19 +787,24 @@ async function handleReview(argv) {
 async function handleTask(argv) {
   const { options, positionals } = parseCommandInput(argv, {
     valueOptions: ["model", "effort", "cwd", "prompt-file"],
-    booleanOptions: ["json", "read-only", "write", "resume-last", "resume", "fresh", "background"],
+    booleanOptions: ["json", "read-only", "write", "resume-last", "resume", "fresh", "background", "in-app"],
     aliasMap: {
       m: "model"
     }
   });
 
+  const inApp = Boolean(options["in-app"]);
+  const resumeLast = Boolean(options["resume-last"] || options.resume);
+  if (inApp && resumeLast) {
+    throw new Error("--in-app opens a new chat and cannot be combined with --resume-last or --resume.");
+  }
+
   const cwd = resolveCommandCwd(options);
   const workspaceRoot = resolveCommandWorkspace(options);
-  const model = normalizeRequestedModel(options.model);
-  const effort = normalizeReasoningEffort(options.effort, model);
+  const model = inApp ? null : normalizeRequestedModel(options.model);
+  const effort = inApp ? null : normalizeReasoningEffort(options.effort, model);
   const prompt = readTaskPrompt(cwd, options, positionals);
 
-  const resumeLast = Boolean(options["resume-last"] || options.resume);
   const fresh = Boolean(options.fresh);
   if (resumeLast && fresh) {
     throw new Error("Choose either --resume/--resume-last or --fresh.");
@@ -806,9 +815,11 @@ async function handleTask(argv) {
     resumeLast
   });
 
-  if (options.background) {
+  if (options.background || inApp) {
     assertSubscriptionSignIn();
-    ensureCodexAvailable(cwd);
+    if (!inApp) {
+      ensureCodexAvailable(cwd);
+    }
     requireTaskRequest(prompt, resumeLast);
 
     const job = buildTaskJob(workspaceRoot, taskMetadata, readOnly);
@@ -819,10 +830,11 @@ async function handleTask(argv) {
       prompt,
       readOnly,
       resumeLast,
-      jobId: job.id
+      jobId: job.id,
+      inApp
     });
     const { payload } = enqueueBackgroundTask(cwd, job, request);
-    outputCommandResult(payload, renderQueuedTaskLaunch(payload), options.json);
+    outputCommandResult(payload, renderQueuedTaskLaunch(payload, inApp), options.json);
     return;
   }
 
@@ -855,6 +867,29 @@ async function handleTransfer(argv) {
     source: options.source
   });
   outputCommandResult(payload, rendered, options.json);
+}
+
+async function executeAppTaskRun(request, progress) {
+  assertSubscriptionSignIn();
+  progress?.({ phase: "waiting for app", message: "Waiting for you to press Send and for the Codex app to finish." });
+  const result = await runAppHandoff(request);
+  const exitStatus = result.status === "completed" ? 0 : 1;
+  const failureMessage = exitStatus === 0 ? "" : "Timed out waiting for the Codex app after 2 hours.";
+  const appChat = { cwd: result.cwd, requestedCwd: request.cwd };
+  const payload = {
+    status: exitStatus,
+    threadId: result.threadId,
+    rawOutput: result.finalMessage,
+    failureMessage,
+    appChat
+  };
+  return {
+    exitStatus,
+    threadId: result.threadId,
+    payload,
+    rendered: renderTaskResult(payload, { threadId: result.threadId, appChat }),
+    summary: firstMeaningfulLine(result.finalMessage, failureMessage || "Codex Task finished.")
+  };
 }
 
 async function handleTaskWorker(argv) {
@@ -893,11 +928,9 @@ async function handleTaskWorker(argv) {
       workspaceRoot,
       logFile
     },
-    () =>
-      executeTaskRun({
-        ...request,
-        onProgress: progress
-      }),
+    () => request.inApp
+      ? executeAppTaskRun(request, progress)
+      : executeTaskRun({ ...request, onProgress: progress }),
     { logFile }
   );
 }
