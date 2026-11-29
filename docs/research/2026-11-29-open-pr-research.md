@@ -15,6 +15,9 @@ Date: 29 Nov 2026
   is inferred after a final answer without subagent activity. Other claims were not run or tested.
 - **Found while running it:** the result line showed `effort high` although the turn ran at `medium` (a bug
   in the fork's model-and-effort display, commit `df59c0e`).
+- **Adopted the same day:** the effort display fix (`2e3d420`), #465 (`e90749e`), #843/#853/#809
+  (`f93a471`), #302 requests and #710 terminal errors (`75d72b7`), #491/#355/#749 (`cc518cc`) and #707
+  (`f3b8235`), each adapted to this fork and written test-first by Codex, reviewed by Claude.
 
 ---
 
