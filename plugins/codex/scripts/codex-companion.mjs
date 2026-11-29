@@ -362,7 +362,7 @@ async function resolveLatestTrackedTaskThread(cwd, options = {}) {
     return null;
   }
 
-  return findLatestTaskThread(workspaceRoot);
+  return findLatestTaskThread(workspaceRoot, { jobId: options.excludeJobId });
 }
 
 async function executeReviewRun(request) {
@@ -381,6 +381,7 @@ async function executeReviewRun(request) {
     const result = await runAppServerReview(request.cwd, {
       target: reviewTarget,
       model: request.model,
+      jobId: request.jobId,
       onProgress: request.onProgress
     });
     const payload = {
@@ -425,6 +426,7 @@ async function executeReviewRun(request) {
     sandbox: "read-only",
     approvalPolicy: "never",
     outputSchema: readOutputSchema(REVIEW_SCHEMA),
+    jobId: request.jobId,
     onProgress: request.onProgress
   });
   const parsed = parseStructuredOutput(result.finalMessage, {
@@ -502,6 +504,7 @@ async function executeTaskRun(request) {
     model: request.model,
     effort: request.effort,
     sandbox: request.readOnly ? "read-only" : null,
+    jobId: request.jobId,
     onProgress: request.onProgress,
     persistThread: true,
     threadName: resumeThreadId ? null : buildPersistentTaskThreadName(request.prompt || DEFAULT_CONTINUE_PROMPT)
@@ -754,6 +757,7 @@ async function handleReviewCommand(argv, config) {
         model: options.model,
         focusText,
         reviewName: config.reviewName,
+        jobId: job.id,
         onProgress: progress
       }),
     { json: options.json }

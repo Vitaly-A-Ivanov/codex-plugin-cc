@@ -616,10 +616,10 @@ async function captureTurn(client, threadId, startRequest, options = {}) {
   }
 }
 
-async function withAppServer(cwd, fn) {
+async function withAppServer(cwd, { jobId }, fn) {
   let client = null;
   try {
-    client = await CodexAppServerClient.connect(cwd);
+    client = await CodexAppServerClient.connect(cwd, { startingJobId: jobId });
     const result = await fn(client);
     await client.close();
     return result;
@@ -1021,7 +1021,7 @@ export async function runAppServerReview(cwd, options = {}) {
     throw new Error("Codex CLI is not installed or is missing required runtime support. Install it with `npm install -g @openai/codex`, then rerun `/codex:setup`.");
   }
 
-  return withAppServer(cwd, async (client) => {
+  return withAppServer(cwd, options, async (client) => {
     emitProgress(options.onProgress, "Starting Codex review thread.", "starting");
     const thread = await startThread(client, cwd, {
       model: options.model,
@@ -1115,7 +1115,7 @@ export async function runAppServerTurn(cwd, options = {}) {
     throw new Error("Codex CLI is not installed or is missing required runtime support. Install it with `npm install -g @openai/codex`, then rerun `/codex:setup`.");
   }
 
-  return withAppServer(cwd, async (client) => {
+  return withAppServer(cwd, options, async (client) => {
     let threadId;
 
     if (options.resumeThreadId) {
@@ -1178,13 +1178,13 @@ export async function runAppServerTurn(cwd, options = {}) {
   });
 }
 
-export async function findLatestTaskThread(cwd) {
+export async function findLatestTaskThread(cwd, options = {}) {
   const availability = getCodexAvailability(cwd);
   if (!availability.available) {
     throw new Error("Codex CLI is not installed or is missing required runtime support. Install it with `npm install -g @openai/codex`, then rerun `/codex:setup`.");
   }
 
-  return withAppServer(cwd, async (client) => {
+  return withAppServer(cwd, options, async (client) => {
     const response = await client.request("thread/list", {
       cwd,
       limit: 20,

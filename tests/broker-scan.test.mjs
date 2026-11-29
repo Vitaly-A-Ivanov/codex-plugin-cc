@@ -5,7 +5,9 @@ import test from "node:test";
 
 import { collectBrokerReport, parseBrokerProcesses, stopStaleBrokers } from "../plugins/codex/scripts/lib/broker-scan.mjs";
 import { resolveStateDir } from "../plugins/codex/scripts/lib/state.mjs";
-import { makeTempDir } from "./helpers.mjs";
+import { clearClaudeSessionEnv, makeTempDir } from "./helpers.mjs";
+
+test.before(() => clearClaudeSessionEnv(process.env));
 
 test("parseBrokerProcesses reads official and fork broker ages and folders", () => {
   const sample = `

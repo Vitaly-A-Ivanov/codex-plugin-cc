@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 
 import { codexChildEnv, compareCodexVersions, resolveCodexBinary } from "../plugins/codex/scripts/lib/codex-binary.mjs";
 import { installFakeCodex } from "./fake-codex-fixture.mjs";
-import { makeTempDir } from "./helpers.mjs";
+import { makeTempDir, testEnv } from "./helpers.mjs";
 
 function fakeBinary(t, version) {
   const root = makeTempDir();
@@ -26,7 +26,7 @@ test("chooses the newest candidate and skips one whose version command fails", (
   const fakeA_0_164 = fakeBinary(t, "0.164.0");
   const fakeB_0_170 = fakeBinary(t, "0.170.0");
   const failing = fakeBinary(t, null);
-  const env = { ...process.env, CODEX_COMPANION_CODEX_BIN: undefined };
+  const env = { ...testEnv(), CODEX_COMPANION_CODEX_BIN: undefined };
 
   assert.equal(resolveCodexBinary({ env, candidates: [fakeA_0_164, fakeB_0_170] }).path, fakeB_0_170);
   assert.equal(resolveCodexBinary({ env, candidates: [failing, fakeB_0_170, fakeA_0_164] }).path, fakeB_0_170);
@@ -36,7 +36,7 @@ test("uses a pinned Codex in a folder with a space even when a newer candidate e
   const pin = fakeBinary(t, "0.164.0");
   const newer = fakeBinary(t, "0.170.0");
   const chosen = resolveCodexBinary({
-    env: { ...process.env, CODEX_COMPANION_CODEX_BIN: pin },
+    env: { ...testEnv(), CODEX_COMPANION_CODEX_BIN: pin },
     candidates: [newer]
   });
 

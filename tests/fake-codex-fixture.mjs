@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
-import { writeExecutable } from "./helpers.mjs";
+import { loadBrokerSession, sendBrokerShutdown } from "../plugins/codex/scripts/lib/broker-lifecycle.mjs";
+import { testEnv, writeExecutable } from "./helpers.mjs";
 
 export function installFakeCodex(binDir, behavior = "review-ok", { version = "0.170.0" } = {}) {
   const statePath = path.join(binDir, "fake-codex-state.json");
@@ -663,9 +664,15 @@ export function buildEnv(binDir, codexHome = path.join(binDir, "codex-home")) {
   fs.mkdirSync(codexHome, { recursive: true });
   fs.writeFileSync(path.join(codexHome, "auth.json"), '{"auth_mode":"chatgpt"}');
   return {
-    ...process.env,
+    ...testEnv(),
     PATH: `${binDir}${path.delimiter}${process.env.PATH}`,
     CODEX_HOME: codexHome,
+    CODEX_COMPANION_BROKER_IDLE_MS: "30000",
     CODEX_COMPANION_CODEX_BIN: path.join(binDir, process.platform === "win32" ? "codex.cmd" : "codex")
   };
+}
+
+export async function shutdownTestBroker(cwd) {
+  const broker = loadBrokerSession(cwd);
+  if (broker?.pid && broker.endpoint) await sendBrokerShutdown(broker.endpoint);
 }

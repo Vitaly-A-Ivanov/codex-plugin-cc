@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createBrokerEndpoint, parseBrokerEndpoint } from "./broker-endpoint.mjs";
 import { codexChildEnv, resolveCodexBinary } from "./codex-binary.mjs";
-import { resolveStateDir } from "./state.mjs";
+import { listJobs, resolveStateDir } from "./state.mjs";
 
 export const PID_FILE_ENV = "CODEX_COMPANION_APP_SERVER_PID_FILE";
 export const LOG_FILE_ENV = "CODEX_COMPANION_APP_SERVER_LOG_FILE";
@@ -121,6 +121,13 @@ export async function ensureBrokerSession(cwd, options = {}) {
   const existing = loadBrokerSession(cwd);
   if (existing && (await isBrokerEndpointReady(existing.endpoint))) {
     if (existing.codexPath === codexPath && existing.codexVersion === codexVersion) {
+      return existing;
+    }
+    // The incoming job is already recorded as running before it opens a connection.
+    const hasRunningJob = listJobs(cwd).some(
+      (job) => job.status === "running" && (!options.startingJobId || job.id !== options.startingJobId)
+    );
+    if (hasRunningJob) {
       return existing;
     }
 

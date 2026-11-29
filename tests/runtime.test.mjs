@@ -7,14 +7,14 @@ import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { buildEnv, installFakeCodex } from "./fake-codex-fixture.mjs";
-import { initGitRepo, makeTempDir, run } from "./helpers.mjs";
+import { buildEnv, installFakeCodex, shutdownTestBroker } from "./fake-codex-fixture.mjs";
+import { clearClaudeSessionEnv, initGitRepo, makeTempDir as makeScratchDir, run, testEnv } from "./helpers.mjs";
 import { CodexAppServerClient } from "../plugins/codex/scripts/lib/app-server.mjs";
 import { createBrokerEndpoint, parseBrokerEndpoint } from "../plugins/codex/scripts/lib/broker-endpoint.mjs";
 import {
-  loadBrokerSession, saveBrokerSession, sendBrokerShutdown, spawnBrokerProcess, waitForBrokerEndpoint
+  ensureBrokerSession, loadBrokerSession, saveBrokerSession, sendBrokerShutdown, spawnBrokerProcess, waitForBrokerEndpoint
 } from "../plugins/codex/scripts/lib/broker-lifecycle.mjs";
-import { resolveStateDir } from "../plugins/codex/scripts/lib/state.mjs";
+import { resolveStateDir, upsertJob } from "../plugins/codex/scripts/lib/state.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PLUGIN_ROOT = path.join(ROOT, "plugins", "codex");
@@ -22,6 +22,20 @@ const SCRIPT = path.join(PLUGIN_ROOT, "scripts", "codex-companion.mjs");
 const BROKER_SCRIPT = path.join(PLUGIN_ROOT, "scripts", "app-server-broker.mjs");
 const STOP_HOOK = path.join(PLUGIN_ROOT, "scripts", "stop-review-gate-hook.mjs");
 const SESSION_HOOK = path.join(PLUGIN_ROOT, "scripts", "session-lifecycle-hook.mjs");
+const testDirs = new Set();
+
+test.before(() => clearClaudeSessionEnv(process.env));
+test.afterEach(async () => {
+  const dirs = [...testDirs];
+  testDirs.clear();
+  await Promise.all(dirs.map(shutdownTestBroker));
+});
+
+function makeTempDir() {
+  const dir = makeScratchDir();
+  testDirs.add(dir);
+  return dir;
+}
 
 async function waitFor(predicate, { timeoutMs = 5000, intervalMs = 50 } = {}) {
   const start = Date.now();
@@ -41,7 +55,7 @@ test("setup reports ready when fake codex is installed and authenticated", () =>
   const env = buildEnv(binDir);
 
   const result = run("node", [SCRIPT, "setup", "--json"], {
-    cwd: ROOT,
+    cwd: binDir,
     env
   });
 
@@ -62,7 +76,7 @@ test("setup is ready without npm when Codex is already installed and authenticat
   fs.symlinkSync(process.execPath, path.join(binDir, "node"));
 
   const result = run("node", [SCRIPT, "setup", "--json"], {
-    cwd: ROOT,
+    cwd: binDir,
     env: {
       ...buildEnv(binDir),
       PATH: binDir
@@ -84,7 +98,7 @@ test("setup reports not ready when Codex is signed in with an API key", () => {
   fs.writeFileSync(path.join(env.CODEX_HOME, "auth.json"), '{"auth_mode":"apikey"}');
 
   const result = run("node", [SCRIPT, "setup", "--json"], {
-    cwd: ROOT,
+    cwd: binDir,
     env
   });
 
@@ -105,7 +119,7 @@ test("setup is ready when the active provider does not require OpenAI login", ()
   installFakeCodex(binDir, "provider-no-auth");
 
   const result = run("node", [SCRIPT, "setup", "--json"], {
-    cwd: ROOT,
+    cwd: binDir,
     env: buildEnv(binDir)
   });
 
@@ -123,7 +137,7 @@ test("setup treats custom providers with app-server-ready config as ready", () =
   installFakeCodex(binDir, "env-key-provider");
 
   const result = run("node", [SCRIPT, "setup", "--json"], {
-    cwd: ROOT,
+    cwd: binDir,
     env: buildEnv(binDir)
   });
 
@@ -141,7 +155,7 @@ test("setup reports not ready when app-server config read fails", () => {
   installFakeCodex(binDir, "config-read-fails");
 
   const result = run("node", [SCRIPT, "setup", "--json"], {
-    cwd: ROOT,
+    cwd: binDir,
     env: buildEnv(binDir)
   });
 
@@ -668,7 +682,7 @@ test("task-resume-candidate returns the latest rescue thread from the current se
   const result = run("node", [SCRIPT, "task-resume-candidate", "--json"], {
     cwd: workspace,
     env: {
-      ...process.env,
+      ...testEnv(),
       CODEX_COMPANION_SESSION_ID: "sess-current"
     }
   });
@@ -790,7 +804,7 @@ test("session start hook exports the Claude session id, transcript path, and plu
   const result = run("node", [SESSION_HOOK, "SessionStart"], {
     cwd: repo,
     env: {
-      ...process.env,
+      ...testEnv(),
       CLAUDE_ENV_FILE: envFile,
       CLAUDE_PLUGIN_DATA: pluginDataDir
     },
@@ -1335,7 +1349,7 @@ test("status without a job id only shows jobs from the current Claude session", 
   const result = run("node", [SCRIPT, "status"], {
     cwd: workspace,
     env: {
-      ...process.env,
+      ...testEnv(),
       CODEX_COMPANION_SESSION_ID: "sess-current"
     }
   });
@@ -1617,7 +1631,7 @@ test("result without a job id prefers the latest finished job from the current C
   const result = run("node", [SCRIPT, "result"], {
     cwd: workspace,
     env: {
-      ...process.env,
+      ...testEnv(),
       CODEX_COMPANION_SESSION_ID: "sess-current"
     }
   });
@@ -1784,7 +1798,7 @@ test("cancel without a job id ignores active jobs from other Claude sessions", (
   );
 
   const env = {
-    ...process.env,
+    ...testEnv(),
     CODEX_COMPANION_SESSION_ID: "sess-current"
   };
   const status = run("node", [SCRIPT, "status", "--json"], {
@@ -1839,7 +1853,7 @@ test("cancel with a job id can still target an active job from another Claude se
   );
 
   const env = {
-    ...process.env,
+    ...testEnv(),
     CODEX_COMPANION_SESSION_ID: "sess-current"
   };
   const cancel = run("node", [SCRIPT, "cancel", "task-other", "--json"], {
@@ -2006,7 +2020,7 @@ test("session end fully cleans up jobs for the ending session", async (t) => {
   const result = run("node", [SESSION_HOOK, "SessionEnd"], {
     cwd: repo,
     env: {
-      ...process.env,
+      ...testEnv(),
       CODEX_COMPANION_SESSION_ID: "sess-current"
     },
     input: JSON.stringify({
@@ -2141,7 +2155,7 @@ test("stop hook logs running tasks to stderr without blocking when the review ga
   const blocked = run("node", [STOP_HOOK], {
     cwd: repo,
     env: {
-      ...process.env,
+      ...testEnv(),
       CODEX_COMPANION_SESSION_ID: "sess-current"
     },
     input: JSON.stringify({ cwd: repo })
@@ -2237,7 +2251,7 @@ test("stop hook runs the actual task when auth status looks stale", () => {
 });
 
 async function startIdleTestBroker(t, behavior) {
-  const cwd = makeTempDir("cxc-idle-");
+  const cwd = makeScratchDir("cxc-idle-");
   const endpoint = createBrokerEndpoint(cwd);
   const pidFile = path.join(cwd, "broker.pid");
   installFakeCodex(cwd, behavior);
@@ -2311,34 +2325,52 @@ test("a broker keeps a streaming turn alive after its client disconnects", async
   assert.equal(child.exitCode, 0);
 });
 
-test("tasks replace the broker when the pinned Codex changes", { skip: process.platform === "win32" }, async (t) => {
-  const cwd = makeTempDir();
-  const stateDir = resolveStateDir(cwd);
+function prepareBrokerVersionChange(t) {
+  const cwd = makeScratchDir();
   const firstBin = path.join(cwd, "first bin");
   const secondBin = path.join(cwd, "second bin");
   for (const bin of [firstBin, secondBin]) fs.mkdirSync(bin);
   installFakeCodex(firstBin);
   installFakeCodex(secondBin, "review-ok", { version: "0.171.0" });
   const firstEnv = buildEnv(firstBin);
-  const endpoints = new Set();
+  const secondEnv = { ...firstEnv, CODEX_COMPANION_CODEX_BIN: buildEnv(secondBin).CODEX_COMPANION_CODEX_BIN };
+
   t.after(async () => {
-    for (const endpoint of endpoints) await sendBrokerShutdown(endpoint);
-    fs.rmSync(stateDir, { recursive: true, force: true });
+    await shutdownTestBroker(cwd);
+    await waitFor(() => !loadBrokerSession(cwd), { timeoutMs: 2000 });
+    fs.rmSync(resolveStateDir(cwd), { recursive: true, force: true });
     fs.rmSync(cwd, { recursive: true, force: true });
   });
+  return { cwd, firstEnv, secondEnv };
+}
+
+test("a running job keeps its broker when the pinned Codex changes", { skip: process.platform === "win32" }, async (t) => {
+  const { cwd, firstEnv, secondEnv } = prepareBrokerVersionChange(t);
+  const firstBroker = await ensureBrokerSession(cwd, { env: firstEnv });
+  assert.ok(firstBroker?.pid);
+  upsertJob(cwd, { id: "task-running", status: "running" });
+
+  const broker = await ensureBrokerSession(cwd, { env: secondEnv });
+
+  assert.equal(broker?.endpoint, firstBroker.endpoint);
+  assert.equal(broker.pid, firstBroker.pid);
+  assert.deepEqual(loadBrokerSession(cwd), firstBroker);
+  assert.equal(await waitForBrokerEndpoint(firstBroker.endpoint), true);
+  assert.equal(run("/bin/ps", ["-p", String(firstBroker.pid), "-o", "pid="]).stdout.trim(), String(firstBroker.pid));
+});
+
+test("tasks replace the broker when the pinned Codex changes", { skip: process.platform === "win32" }, async (t) => {
+  const { cwd, firstEnv, secondEnv } = prepareBrokerVersionChange(t);
 
   const first = run("node", [SCRIPT, "task", "do x"], { cwd, env: firstEnv });
   assert.equal(first.status, 0, first.stderr);
   const firstBroker = loadBrokerSession(cwd);
   assert.ok(firstBroker?.pid);
-  endpoints.add(firstBroker.endpoint);
 
-  const secondEnv = { ...firstEnv, CODEX_COMPANION_CODEX_BIN: buildEnv(secondBin).CODEX_COMPANION_CODEX_BIN };
   const second = run("node", [SCRIPT, "task", "do x"], { cwd, env: secondEnv });
   assert.equal(second.status, 0, second.stderr);
   const secondBroker = loadBrokerSession(cwd);
   assert.ok(secondBroker?.pid);
-  endpoints.add(secondBroker.endpoint);
 
   assert.notEqual(secondBroker.pid, firstBroker.pid);
   await waitFor(() => run("/bin/ps", ["-p", String(firstBroker.pid), "-o", "pid="]).stdout.trim() === "");
