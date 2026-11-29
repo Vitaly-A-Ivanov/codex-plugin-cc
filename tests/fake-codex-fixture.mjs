@@ -463,9 +463,13 @@ rl.on("line", (line) => {
 	        saveState(state);
 	        send({ id: message.id, result: { turn: buildTurn(turnId) } });
 
-        const payload = message.params.outputSchema && message.params.outputSchema.properties && message.params.outputSchema.properties.verdict
+        let payload = message.params.outputSchema && message.params.outputSchema.properties && message.params.outputSchema.properties.verdict
           ? structuredReviewPayload(prompt)
           : taskPayload(prompt, thread.name && thread.name.startsWith("Codex Companion Task") && prompt.includes("Continue from the current thread state"));
+        if (BEHAVIOR === "echo-browser-token") {
+          const browser = state.lastThreadStartParams.config?.["mcp_servers.playwright"];
+          payload += "\\nBrowser diagnostic: " + (browser?.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN ?? "unconfigured");
+        }
 
         if (
           BEHAVIOR === "with-subagent" ||

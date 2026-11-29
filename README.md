@@ -227,6 +227,18 @@ If Codex is missing and npm is available, it can offer to install Codex for you.
 
 You can also use `/codex:setup` to manage the optional review gate.
 
+#### Connecting Chrome
+
+Install a pinned version of Playwright MCP and the Playwright browser extension in Chrome. Save the extension token in a file outside the repository and set the file permissions to `0600`. Give setup the path to the installed executable and the path to that file.
+
+```bash
+/codex:setup --browser-command /path/to/playwright-mcp --browser-token-file /path/to/private-token-file
+```
+
+Setup saves the paths in `settings.json` under `CLAUDE_PLUGIN_DATA`, or under `~/.codex-companion` when `CLAUDE_PLUGIN_DATA` is unset. It reports whether the browser is configured or the executable or token file needs attention. Once configured, Codex can use Playwright with your signed-in Chrome in new and resumed tasks, reviews, and stop-time reviews. This includes `--read-only` tasks. The browser instructions tell Codex to make changes only when the task explicitly asks for them.
+
+Run `/codex:setup --disable-browser` to turn off the browser.
+
 #### Enabling review gate
 
 ```bash

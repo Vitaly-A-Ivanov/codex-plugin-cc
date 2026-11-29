@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { parseArgs, splitRawArgumentString } from "./lib/args.mjs";
 import { collectBrokerReport } from "./lib/broker-scan.mjs";
+import { getBrowserStatus, updateBrowserSettings } from "./lib/browser-mcp.mjs";
 import {
     buildPersistentTaskThreadName,
     DEFAULT_CONTINUE_PROMPT,
@@ -79,6 +80,7 @@ function printUsage() {
     [
       "Usage:",
       "  node scripts/codex-companion.mjs setup [--enable-review-gate|--disable-review-gate] [--stop-stale] [--json]",
+      "  node scripts/codex-companion.mjs setup [--browser-command <path> --browser-token-file <path> | --disable-browser]",
       "  node scripts/codex-companion.mjs review [--wait|--background] [--base <ref>] [--scope <auto|working-tree|branch>]",
       "  node scripts/codex-companion.mjs adversarial-review [--wait|--background] [--base <ref>] [--scope <auto|working-tree|branch>] [focus text]",
       "  node scripts/codex-companion.mjs task [--background] [--read-only] [--resume-last|--resume|--fresh] [--model <model|spark>] [--effort <level>] [prompt]",
@@ -214,6 +216,7 @@ async function buildSetupReport(cwd, actionsTaken = []) {
     codex: codexStatus,
     auth: authStatus,
     signIn,
+    browser: getBrowserStatus(),
     sessionRuntime: getSessionRuntimeStatus(process.env, workspaceRoot),
     reviewGateEnabled: Boolean(config.stopReviewGate),
     actionsTaken,
@@ -223,8 +226,8 @@ async function buildSetupReport(cwd, actionsTaken = []) {
 
 async function handleSetup(argv) {
   const { options } = parseCommandInput(argv, {
-    valueOptions: ["cwd"],
-    booleanOptions: ["json", "enable-review-gate", "disable-review-gate", "stop-stale"]
+    valueOptions: ["cwd", "browser-command", "browser-token-file"],
+    booleanOptions: ["json", "enable-review-gate", "disable-review-gate", "stop-stale", "disable-browser"]
   });
 
   if (options["enable-review-gate"] && options["disable-review-gate"]) {
@@ -234,6 +237,12 @@ async function handleSetup(argv) {
   const cwd = resolveCommandCwd(options);
   const workspaceRoot = resolveCommandWorkspace(options);
   const actionsTaken = [];
+  const browserAction = updateBrowserSettings({
+    command: options["browser-command"],
+    tokenFile: options["browser-token-file"],
+    disable: options["disable-browser"]
+  }, { cwd });
+  if (browserAction) actionsTaken.push(browserAction);
 
   if (options["enable-review-gate"]) {
     setConfig(workspaceRoot, "stopReviewGate", true);

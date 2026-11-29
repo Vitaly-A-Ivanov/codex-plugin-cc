@@ -8,13 +8,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { buildEnv, installFakeCodex, shutdownTestBroker } from "./fake-codex-fixture.mjs";
-import { clearClaudeSessionEnv, initGitRepo, makeTempDir as makeScratchDir, run, testEnv } from "./helpers.mjs";
+import { clearClaudeSessionEnv, initGitRepo, makeTempDir as makeScratchDir, run, testEnv, writeExecutable } from "./helpers.mjs";
 import { CodexAppServerClient } from "../plugins/codex/scripts/lib/app-server.mjs";
 import { createBrokerEndpoint, parseBrokerEndpoint } from "../plugins/codex/scripts/lib/broker-endpoint.mjs";
 import {
   ensureBrokerSession, loadBrokerSession, saveBrokerSession, sendBrokerShutdown, spawnBrokerProcess, waitForBrokerEndpoint
 } from "../plugins/codex/scripts/lib/broker-lifecycle.mjs";
-import { resolveStateDir, upsertJob } from "../plugins/codex/scripts/lib/state.mjs";
+import { resolveJobFile, resolveStateDir, upsertJob } from "../plugins/codex/scripts/lib/state.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PLUGIN_ROOT = path.join(ROOT, "plugins", "codex");
@@ -48,6 +48,128 @@ async function waitFor(predicate, { timeoutMs = 5000, intervalMs = 50 } = {}) {
   }
   throw new Error("Timed out waiting for condition.");
 }
+
+const BROWSER_TOKEN = "tok-SECRET-123";
+const EXPECTED_BROWSER_INSTRUCTIONS = "A Playwright browser connected to the user's signed-in Chrome is available. Do not submit forms, send messages, buy, delete or change data in the browser unless the task explicitly asks for it.";
+
+function browserFixture(binDir, { mode = 0o600, configured = true } = {}) {
+  const env = { ...buildEnv(binDir), HOME: binDir };
+  const settingsDir = path.join(binDir, ".codex-companion");
+  const settingsFile = path.join(settingsDir, "settings.json");
+  const command = path.join(binDir, "playwright mcp");
+  const tokenFile = path.join(binDir, "browser-token");
+  writeExecutable(command, "#!/bin/sh\nexit 1\n");
+  fs.writeFileSync(tokenFile, `${BROWSER_TOKEN}\n`, { mode });
+  fs.chmodSync(tokenFile, mode);
+  if (configured) {
+    fs.mkdirSync(settingsDir);
+    fs.writeFileSync(settingsFile, JSON.stringify({ browser: { command, args: ["--extension"], tokenFile } }));
+  }
+  return { env, settingsFile, command, tokenFile };
+}
+
+function assertBrowserThreadParams(params, command) {
+  const browser = params.config?.["mcp_servers.playwright"];
+  assert.equal(browser?.command, command);
+  assert.deepEqual(browser.args, ["--extension"]);
+  assert.ok(browser.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN === BROWSER_TOKEN, "The MCP must receive the configured token.");
+  assert.ok(params.developerInstructions.includes(EXPECTED_BROWSER_INSTRUCTIONS));
+}
+
+test("browser MCP reaches task, read-only task, review and resumed threads", () => {
+  const repo = makeTempDir();
+  const binDir = makeTempDir();
+  installFakeCodex(binDir);
+  initGitRepo(repo);
+  fs.writeFileSync(path.join(repo, "README.md"), "initial\n");
+  run("git", ["add", "README.md"], { cwd: repo });
+  run("git", ["commit", "-m", "init"], { cwd: repo });
+  fs.writeFileSync(path.join(repo, "README.md"), "changed\n");
+  const { env, command } = browserFixture(binDir);
+
+  for (const args of [["task", "x"], ["task", "--resume-last", "follow up"],
+    ["task", "--read-only", "x"], ["review"], ["adversarial-review"]]) {
+    const result = run("node", [SCRIPT, ...args], { cwd: repo, env });
+    assert.equal(result.status, 0, args.join(" "));
+    const state = JSON.parse(fs.readFileSync(path.join(binDir, "fake-codex-state.json"), "utf8"));
+    const params = args.includes("--resume-last") ? state.lastThreadResumeParams : state.lastThreadStartParams;
+    assertBrowserThreadParams(params, command);
+  }
+});
+
+for (const configured of [false, true]) {
+  test(`browser MCP is omitted ${configured ? "with a 0644 token file" : "without settings"}`, () => {
+    const repo = makeTempDir();
+    const binDir = makeTempDir();
+    installFakeCodex(binDir);
+    initGitRepo(repo);
+    const { env } = browserFixture(binDir, { mode: configured ? 0o644 : 0o600, configured });
+
+    const result = run("node", [SCRIPT, "task", "x"], { cwd: repo, env });
+    assert.equal(result.status, 0, result.stderr);
+    const state = JSON.parse(fs.readFileSync(path.join(binDir, "fake-codex-state.json"), "utf8"));
+    assert.equal(Object.hasOwn(state.lastThreadStartParams, "config"), false);
+    assert.equal(Object.hasOwn(state.lastThreadStartParams, "developerInstructions"), false);
+    if (configured) {
+      const setup = run("node", [SCRIPT, "setup"], { cwd: repo, env });
+      assert.equal(setup.status, 0, setup.stderr);
+      assert.match(setup.stdout, /browser: token file problem.*0600/i);
+    }
+  });
+}
+
+test("setup saves the browser paths, reports a missing command and can disable the browser", () => {
+  const binDir = makeTempDir();
+  installFakeCodex(binDir);
+  const { env, settingsFile, command, tokenFile } = browserFixture(binDir, { configured: false });
+  const cli = (...args) => run("node", [SCRIPT, "setup", "--json", ...args], { cwd: binDir, env });
+  const setup = cli("--browser-command", command, "--browser-token-file", tokenFile);
+  assert.equal(setup.status, 0);
+  assert.equal(JSON.parse(setup.stdout).browser.status, "configured");
+  assert.ok(!setup.stdout.includes(BROWSER_TOKEN), "Setup output must keep the token private.");
+  const stored = fs.readFileSync(settingsFile, "utf8");
+  assert.ok(!stored.includes(BROWSER_TOKEN), "Settings must keep only the token file path.");
+  assert.deepEqual(JSON.parse(stored), { browser: { command, args: ["--extension"], tokenFile } });
+
+  fs.unlinkSync(command);
+  assert.equal(JSON.parse(cli().stdout).browser.status, "command missing");
+  assert.equal(JSON.parse(cli("--disable-browser").stdout).browser.status, "disabled");
+  assert.deepEqual(JSON.parse(fs.readFileSync(settingsFile, "utf8")), { browser: null });
+});
+
+test("browser token stays out of background task output, status, result and job files", async () => {
+  const repo = makeTempDir();
+  const binDir = makeTempDir();
+  installFakeCodex(binDir, "echo-browser-token");
+  initGitRepo(repo);
+  const { env, command } = browserFixture(binDir);
+  const cli = (...args) => run("node", [SCRIPT, ...args, "--json"], { cwd: repo, env });
+
+  const launched = cli("task", "--background", "x");
+  assert.equal(launched.status, 0);
+  const { jobId } = JSON.parse(launched.stdout);
+  const status = cli("status", jobId, "--wait", "--timeout-ms", "15000");
+  assert.equal(status.status, 0);
+  assert.equal(JSON.parse(status.stdout).job.status, "completed");
+  const result = await waitFor(() => {
+    const output = cli("result", jobId);
+    return output.status === 0 ? output : null;
+  });
+  const logFile = JSON.parse(result.stdout).job.logFile;
+  const state = JSON.parse(fs.readFileSync(path.join(binDir, "fake-codex-state.json"), "utf8"));
+  assertBrowserThreadParams(state.lastThreadStartParams, command);
+  assert.ok(result.stdout.includes("Browser diagnostic:"), "The fake must exercise redaction of returned output.");
+
+  for (const [name, value] of Object.entries({
+    stdout: launched.stdout,
+    status: status.stdout,
+    result: result.stdout,
+    jobLog: fs.readFileSync(logFile, "utf8"),
+    jobJson: fs.readFileSync(resolveJobFile(repo, jobId), "utf8")
+  })) {
+    assert.ok(!value.includes(BROWSER_TOKEN), `The token must stay out of ${name}.`);
+  }
+});
 
 test("setup reports ready when fake codex is installed and authenticated", () => {
   const binDir = makeTempDir();

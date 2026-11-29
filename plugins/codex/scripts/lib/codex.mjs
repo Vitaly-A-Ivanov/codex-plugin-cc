@@ -42,6 +42,7 @@ import path from "node:path";
 import { readJsonFile } from "./fs.mjs";
 import { BROKER_BUSY_RPC_CODE, BROKER_ENDPOINT_ENV, CodexAppServerClient } from "./app-server.mjs";
 import { loadBrokerSession } from "./broker-lifecycle.mjs";
+import { runWithBrowser } from "./browser-mcp.mjs";
 import { codexChildEnv, codexInvocation, resolveCodexBinary } from "./codex-binary.mjs";
 import { binaryAvailable } from "./process.mjs";
 
@@ -68,7 +69,9 @@ function buildThreadParams(cwd, options = {}) {
     approvalPolicy: options.approvalPolicy ?? null,
     sandbox: options.sandbox ?? null,
     serviceName: SERVICE_NAME,
-    ephemeral: options.ephemeral ?? true
+    ephemeral: options.ephemeral ?? true,
+    ...(options.config != null ? { config: options.config } : {}),
+    ...(options.developerInstructions != null ? { developerInstructions: options.developerInstructions } : {})
   };
 }
 
@@ -79,7 +82,9 @@ function buildResumeParams(threadId, cwd, options = {}) {
     cwd,
     model: options.model ?? null,
     approvalPolicy: options.approvalPolicy ?? null,
-    sandbox: options.sandbox ?? null
+    sandbox: options.sandbox ?? null,
+    ...(options.config != null ? { config: options.config } : {}),
+    ...(options.developerInstructions != null ? { developerInstructions: options.developerInstructions } : {})
   };
 }
 
@@ -656,6 +661,13 @@ async function withDirectAppServer(cwd, fn) {
   }
 }
 
+function withChatAppServer(cwd, options, runChat) {
+  return runWithBrowser(
+    (browserOptions, onProgress) => withAppServer(cwd, options, (client) => runChat(client, browserOptions, onProgress)),
+    options.onProgress
+  );
+}
+
 function resolveCodexHome() {
   return path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"));
 }
@@ -1021,9 +1033,10 @@ export async function runAppServerReview(cwd, options = {}) {
     throw new Error("Codex CLI is not installed or is missing required runtime support. Install it with `npm install -g @openai/codex`, then rerun `/codex:setup`.");
   }
 
-  return withAppServer(cwd, options, async (client) => {
-    emitProgress(options.onProgress, "Starting Codex review thread.", "starting");
+  return withChatAppServer(cwd, options, async (client, browserOptions, onProgress) => {
+    emitProgress(onProgress, "Starting Codex review thread.", "starting");
     const thread = await startThread(client, cwd, {
+      ...browserOptions,
       model: options.model,
       sandbox: "read-only",
       approvalPolicy: "never",
@@ -1031,7 +1044,7 @@ export async function runAppServerReview(cwd, options = {}) {
       threadName: options.threadName
     });
     const sourceThreadId = thread.thread.id;
-    emitProgress(options.onProgress, `Thread ready (${sourceThreadId}).`, "starting", {
+    emitProgress(onProgress, `Thread ready (${sourceThreadId}).`, "starting", {
       threadId: sourceThreadId
     });
     const delivery = options.delivery ?? "inline";
@@ -1046,7 +1059,7 @@ export async function runAppServerReview(cwd, options = {}) {
           target: options.target
         }),
       {
-        onProgress: options.onProgress,
+        onProgress,
         onResponse(response, state) {
           if (response.reviewThreadId) {
             state.threadIds.add(response.reviewThreadId);
@@ -1115,12 +1128,13 @@ export async function runAppServerTurn(cwd, options = {}) {
     throw new Error("Codex CLI is not installed or is missing required runtime support. Install it with `npm install -g @openai/codex`, then rerun `/codex:setup`.");
   }
 
-  return withAppServer(cwd, options, async (client) => {
+  return withChatAppServer(cwd, options, async (client, browserOptions, onProgress) => {
     let threadId;
 
     if (options.resumeThreadId) {
-      emitProgress(options.onProgress, `Resuming thread ${options.resumeThreadId}.`, "starting");
+      emitProgress(onProgress, `Resuming thread ${options.resumeThreadId}.`, "starting");
       const response = await resumeThread(client, options.resumeThreadId, cwd, {
+        ...browserOptions,
         model: options.model,
         sandbox: options.sandbox,
         approvalPolicy: options.approvalPolicy,
@@ -1128,8 +1142,9 @@ export async function runAppServerTurn(cwd, options = {}) {
       });
       threadId = response.thread.id;
     } else {
-      emitProgress(options.onProgress, "Starting Codex task thread.", "starting");
+      emitProgress(onProgress, "Starting Codex task thread.", "starting");
       const response = await startThread(client, cwd, {
+        ...browserOptions,
         model: options.model,
         sandbox: options.sandbox,
         approvalPolicy: options.approvalPolicy,
@@ -1139,7 +1154,7 @@ export async function runAppServerTurn(cwd, options = {}) {
       threadId = response.thread.id;
     }
 
-    emitProgress(options.onProgress, `Thread ready (${threadId}).`, "starting", {
+    emitProgress(onProgress, `Thread ready (${threadId}).`, "starting", {
       threadId
     });
 
@@ -1159,7 +1174,7 @@ export async function runAppServerTurn(cwd, options = {}) {
           effort: options.effort ?? null,
           outputSchema: options.outputSchema ?? null
         }),
-      { onProgress: options.onProgress }
+      { onProgress }
     );
 
     return {

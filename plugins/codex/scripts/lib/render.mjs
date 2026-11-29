@@ -186,6 +186,7 @@ export function renderSetupReport(report) {
     `- codex: ${report.codex.detail}`,
     `- ChatGPT sign-in: ${report.signIn.mode === "chatgpt" ? "configured" : `required (${report.signIn.mode})`}`,
     `- auth: ${report.auth.detail}`,
+    `- browser: ${report.browser.status}${report.browser.detail ? `. ${report.browser.detail}` : ""}`,
     `- session runtime: ${report.sessionRuntime.label}`,
     `- review gate: ${report.reviewGateEnabled ? "enabled" : "disabled"}`,
     ""
