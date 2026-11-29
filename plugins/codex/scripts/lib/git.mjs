@@ -9,11 +9,11 @@ const DEFAULT_INLINE_DIFF_MAX_FILES = 2;
 const DEFAULT_INLINE_DIFF_MAX_BYTES = 256 * 1024;
 
 // Git is directly executable on Windows. Repository-derived arguments must never pass through a shell.
-function git(cwd, args, options = {}) {
+export function git(cwd, args, options = {}) {
   return runCommand("git", args, { cwd, ...options, shell: false });
 }
 
-function gitChecked(cwd, args, options = {}) {
+export function gitChecked(cwd, args, options = {}) {
   return runCommandChecked("git", args, { cwd, ...options, shell: false });
 }
 

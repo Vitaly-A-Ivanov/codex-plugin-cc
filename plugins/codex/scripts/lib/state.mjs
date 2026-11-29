@@ -86,7 +86,7 @@ export function loadState(cwd) {
 function pruneJobs(jobs) {
   return [...jobs]
     .sort((left, right) => String(right.updatedAt ?? "").localeCompare(String(left.updatedAt ?? "")))
-    .slice(0, MAX_JOBS);
+    .filter((job, index) => index < MAX_JOBS || (job.worktree && fs.existsSync(job.worktree.path)));
 }
 
 function removeFileIfExists(filePath) {

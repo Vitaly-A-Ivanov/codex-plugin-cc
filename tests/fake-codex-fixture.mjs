@@ -11,6 +11,7 @@ export function installFakeCodex(binDir, behavior = "review-ok", { version = "0.
   const source = `#!/usr/bin/env node
 const fs = require("node:fs");
 const crypto = require("node:crypto");
+const { execFileSync } = require("node:child_process");
 const path = require("node:path");
 const readline = require("node:readline");
 
@@ -485,6 +486,16 @@ rl.on("line", (line) => {
           .filter((item) => item.type === "text")
           .map((item) => item.text)
           .join("\\n");
+        if (["worktree-commit", "worktree-dirty"].includes(BEHAVIOR) && prompt.includes("isolated Git worktree")) {
+          const cwd = thread.cwd;
+          fs.writeFileSync(path.join(cwd, "tracked.txt"), "changed by fake Codex\\n");
+          execFileSync("git", ["add", "tracked.txt"], { cwd });
+          execFileSync("git", ["commit", "-m", "Commit from fake Codex"], { cwd });
+          if (BEHAVIOR === "worktree-dirty") {
+            fs.writeFileSync(path.join(cwd, "uncommitted.txt"), "uncommitted\\n");
+          }
+        }
+
         const turnId = nextTurnId(state);
         thread.updatedAt = now();
 	        state.lastTurnStart = {

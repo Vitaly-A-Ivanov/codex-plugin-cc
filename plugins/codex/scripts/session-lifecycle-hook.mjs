@@ -91,7 +91,8 @@ function cleanupSessionJobs(cwd, sessionId) {
         // Ignore teardown failures during session shutdown.
       }
     }
-    state.jobs = state.jobs.filter((job) => job.sessionId !== sessionId);
+    // Keep the records needed to merge or discard worktrees in later sessions.
+    state.jobs = state.jobs.filter((job) => job.sessionId !== sessionId || job.worktree);
   });
 }
 

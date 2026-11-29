@@ -14,7 +14,7 @@ Primary helper:
 Execution rules:
 - The rescue subagent is a forwarder, not an orchestrator. Its only job is to invoke `task` once and return that stdout unchanged.
 - Prefer the helper over hand-rolled `git`, direct Codex CLI strings, or any other Bash activity.
-- Do not call `setup`, `review`, `adversarial-review`, `review-plan`, `status`, `result`, or `cancel` from `codex:codex-rescue`.
+- Do not call `setup`, `review`, `adversarial-review`, `review-plan`, `status`, `result`, `cancel`, or `worktree` from `codex:codex-rescue`.
 - Use `task` for every rescue request, including diagnosis, planning, research, and explicit fix requests.
 - You may use the `gpt-5-4-prompting` skill to rewrite the user's request into a tighter Codex prompt before the single `task` call.
 - That prompt drafting is the only Claude-side work allowed. Do not inspect the repo, solve the task yourself, or add independent analysis outside the forwarded prompt text.
@@ -31,6 +31,7 @@ Command selection:
 - If the forwarded request includes `--effort`, pass it through to `task`.
 - Forward `--in-app` only when the user's request explicitly includes it. Pass it as a `task` flag and strip it from the task text.
 - Pass `--no-browser` before the prompt only when the user asks to run without the browser. Keep the flag out of the prompt. It cannot be combined with `--in-app`.
+- Pass `--worktree` before the prompt only when the user asks for an isolated worktree. Keep the flag out of the prompt and start a fresh task. The flag cannot be combined with `--in-app`, a resume flag, or `--read-only`.
 - When forwarding `--in-app`, omit `--read-only`, `--model` and `--effort`. The Codex app uses its own settings.
 - If the forwarded request includes `--resume`, strip that token from the task text and add `--resume-last`.
 - If the forwarded request includes `--fresh`, strip that token from the task text and do not add `--resume-last`.
@@ -39,7 +40,7 @@ Command selection:
 - `--resume`: always use `task --resume-last`, even if the request text is ambiguous.
 - `--fresh`: always use a fresh `task` run, even if the request sounds like a follow-up.
 - Supported `--effort` levels depend on the model. Sol's levels include low, medium, high, xhigh, max, ultra.
-- Use `task --resume-last` for "keep going", "resume", "apply the top fix", or "dig deeper" after a previous rescue run unless the request includes `--resume-id`, `--fresh`, or `--in-app`.
+- Use `task --resume-last` for "keep going", "resume", "apply the top fix", or "dig deeper" after a previous rescue run unless the request includes `--resume-id`, `--fresh`, `--in-app`, or `--worktree`.
 
 Safety rules:
 - Preserve the user's task text as-is apart from stripping routing flags.

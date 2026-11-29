@@ -12,6 +12,7 @@ they already have.
 - `/codex:review` for a normal read-only Codex review
 - `/codex:adversarial-review` for a steerable challenge review
 - `/codex:review-plan` for an independent read-only review of a plan
+- `/codex:worktree` to list, merge, or discard isolated Codex work
 - `/codex:rescue`, `/codex:transfer`, `/codex:status`, `/codex:result`, and `/codex:cancel` to delegate work, hand off sessions, and manage background jobs
 
 ## Requirements
@@ -183,6 +184,21 @@ Ask Codex to redesign the database connection to be more resilient.
 - The plugin checks the local model cache for supported effort levels. When it has no list for the request, it forwards a lowercase word for Codex to validate.
 - if you say `spark`, the plugin maps that to `gpt-5.3-codex-spark`
 - follow-up rescue requests can continue the latest Codex task in the repo
+
+### `/codex:worktree`
+
+```text
+/codex:rescue --worktree fix the failing test
+/codex:worktree list
+/codex:worktree merge <jobId>
+/codex:worktree discard <jobId> [--force]
+```
+
+Use `/codex:rescue --worktree` or `task --worktree` to start a new task from the current Git `HEAD` on branch `codex/<jobId>`. Codex works and commits in `.worktrees/codex-<jobId>` under the starting checkout. The plugin adds `.worktrees/` to the repository's shared Git exclude file. The result shows the branch, worktree path, commits, and diff stat, and flags uncommitted changes.
+
+`list` shows this repository's worktree jobs, their commit counts since the starting commit, and whether they have uncommitted changes. `merge` merges into the branch checked out in the main checkout. It tries a fast-forward first, falls back to a merge commit when branches diverge, and aborts on conflicts. Both checkouts must be clean. After a successful merge, the plugin removes the worktree and its branch. `discard` removes both and requires `--force` when there are uncommitted changes.
+
+`--worktree` requires an existing Git commit. It cannot be combined with `--in-app`, `--read-only`, or resume flags. Automatic resume skips worktree tasks.
 
 ### `/codex:transfer`
 

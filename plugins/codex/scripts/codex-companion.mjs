@@ -60,6 +60,7 @@ import {
   SESSION_ID_ENV
 } from "./lib/tracked-jobs.mjs";
 import { resolveWorkspaceRoot } from "./lib/workspace.mjs";
+import { createJobWorktree, runWorktreeCommand, summarizeJobWorktree } from "./lib/worktree.mjs";
 import {
   renderNativeReviewResult,
   renderReviewResult,
@@ -69,7 +70,8 @@ import {
   renderSetupReport,
   renderStatusReport,
   renderTaskResult,
-  renderWithModelSelection
+  renderWithModelSelection,
+  renderWorktreeResult
 } from "./lib/render.mjs";
 
 const ROOT_DIR = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -88,7 +90,8 @@ function printUsage() {
       "  node scripts/codex-companion.mjs review [--wait|--background] [--no-browser] [--base <ref>] [--scope <auto|working-tree|branch>]",
       "  node scripts/codex-companion.mjs adversarial-review [--wait|--background] [--no-browser] [--base <ref>] [--scope <auto|working-tree|branch>] [focus text]",
       "  node scripts/codex-companion.mjs review-plan [--background|--wait] [--model <model>] [--effort <level>] [--no-browser] [--cwd <folder>] [path]",
-      "  node scripts/codex-companion.mjs task [--background] [--read-only] [--no-browser] [--in-app|--resume-last|--resume|--resume-id <thread-id>|--fresh] [--model <model|spark>] [--effort <level>] [prompt]",
+      "  node scripts/codex-companion.mjs task [--background] [--read-only] [--no-browser] [--worktree] [--in-app|--resume-last|--resume|--resume-id <thread-id>|--fresh] [--model <model|spark>] [--effort <level>] [prompt]",
+      "  node scripts/codex-companion.mjs worktree <list|merge|discard> [job-id] [--force]",
       "  node scripts/codex-companion.mjs transfer [--source <claude-jsonl>] [--json]",
       "  node scripts/codex-companion.mjs status [job-id] [--all] [--json]",
       "  node scripts/codex-companion.mjs result [job-id] [--json]",
@@ -332,6 +335,7 @@ function findLatestResumableTaskJob(jobs) {
     jobs.find(
       (job) =>
         job.jobClass === "task" &&
+        !job.worktree &&
         job.threadId &&
         job.status !== "queued" &&
         job.status !== "running"
@@ -543,6 +547,16 @@ async function executeTaskRun(request) {
     throw new Error("Provide a prompt, a prompt file, piped stdin, or use --resume-last or --resume-id.");
   }
 
+  const worktree = request.worktree;
+  if (worktree) {
+    return executePromptRun(worktree.path, {
+      ...request,
+      brokerCwd: workspaceRoot,
+      title: taskMetadata.title,
+      threadName: `Codex Worktree Task: ${worktree.branch}`,
+      prompt: `You are in an isolated Git worktree on branch ${worktree.branch}. Commit your changes on this branch before finishing.\n\n${request.prompt}`
+    });
+  }
   return executePromptRun(workspaceRoot, {
     ...request,
     resumeThreadId,
@@ -563,6 +577,7 @@ async function executePromptRun(cwd, request) {
     sandbox: request.readOnly ? "read-only" : null,
     approvalPolicy: request.approvalPolicy,
     jobId: request.jobId,
+    brokerCwd: request.brokerCwd,
     onProgress: request.onProgress,
     persistThread: true,
     threadName: request.threadName
@@ -578,13 +593,16 @@ async function executePromptRun(cwd, request) {
     },
     { threadId: result.threadId }
   );
+  const worktree = request.worktree;
+  const worktreeChanges = worktree ? summarizeJobWorktree(worktree) : null;
   const payload = {
     status: result.status,
     ...result.selection,
     threadId: result.threadId,
     rawOutput,
     touchedFiles: result.touchedFiles,
-    reasoningSummary: result.reasoningSummary
+    reasoningSummary: result.reasoningSummary,
+    ...(worktree ? { jobId: request.jobId, worktree, worktreeChanges } : {})
   };
 
   return {
@@ -593,7 +611,10 @@ async function executePromptRun(cwd, request) {
     threadId: result.threadId,
     turnId: result.turnId,
     payload,
-    rendered: renderWithModelSelection(rendered, result.selection),
+    rendered: renderWithModelSelection(
+      rendered + (worktree ? renderWorktreeResult(worktree, worktreeChanges, request.jobId) : ""),
+      result.selection
+    ),
     summary: firstMeaningfulLine(rawOutput, firstMeaningfulLine(failureMessage, `${request.title} finished.`))
   };
 }
@@ -669,21 +690,6 @@ function buildTaskJob(workspaceRoot, taskMetadata, readOnly, inApp = false) {
     summary: taskMetadata.summary,
     write: !readOnly
   });
-}
-
-function buildTaskRequest({ cwd, model, effort, prompt, readOnly, resumeLast, resumeThreadId, jobId, inApp, noBrowser }) {
-  return {
-    cwd,
-    model,
-    effort,
-    prompt,
-    readOnly,
-    resumeLast,
-    resumeThreadId,
-    jobId,
-    noBrowser,
-    ...(inApp ? { inApp } : {})
-  };
 }
 
 function renderTransferResult(payload) {
@@ -776,7 +782,8 @@ function enqueueBackgroundTask(cwd, job, request) {
       status: "queued",
       title: job.title,
       summary: job.summary,
-      logFile
+      logFile,
+      ...(job.worktree ? { worktree: job.worktree } : {})
     },
     logFile
   };
@@ -894,11 +901,16 @@ async function handleTask(argv) {
   const { options, positionals } = parseCommandInput(argv, {
     valueOptions: ["model", "effort", "cwd", "prompt-file", "resume-id"],
     stopAtFirstPositional: true,
-    booleanOptions: ["json", "read-only", "write", "resume-last", "resume", "fresh", "background", "in-app", "no-browser"],
+    booleanOptions: ["json", "read-only", "write", "resume-last", "resume", "fresh", "background", "in-app", "no-browser", "worktree"],
     aliasMap: {
       m: "model"
     }
   });
+
+  if (options.worktree) {
+    const conflict = ["in-app", "resume-id", "resume-last", "resume", "read-only"].find((flag) => options[flag]);
+    if (conflict) throw new Error(`--worktree cannot be combined with --${conflict}.`);
+  }
 
   const resumeThreadId = options["resume-id"]?.trim() ?? null;
   if (options["resume-id"] !== undefined && (!resumeThreadId || resumeThreadId.startsWith("-"))) {
@@ -942,49 +954,51 @@ async function handleTask(argv) {
   const resuming = resumeLast || Boolean(resumeThreadId);
   const taskMetadata = buildTaskRunMetadata({ prompt, resuming });
 
-  if (options.background || inApp) {
+  if (options.background || inApp || options.worktree) {
     assertSubscriptionSignIn();
-    if (!inApp) {
-      ensureCodexAvailable(cwd);
-    }
+    if (!inApp) ensureCodexAvailable(cwd);
     requireTaskRequest(prompt, resuming);
+  }
+  const job = buildTaskJob(workspaceRoot, taskMetadata, readOnly, inApp);
+  if (options.worktree) job.worktree = createJobWorktree(cwd, job.id);
 
-    const job = buildTaskJob(workspaceRoot, taskMetadata, readOnly, inApp);
-    const request = buildTaskRequest({
-      cwd,
-      model,
-      effort,
-      prompt,
-      readOnly,
-      noBrowser,
-      resumeLast,
-      resumeThreadId,
-      jobId: job.id,
-      inApp
-    });
+  const request = {
+    cwd,
+    model,
+    effort,
+    prompt,
+    readOnly,
+    noBrowser,
+    resumeLast,
+    resumeThreadId,
+    jobId: job.id,
+    ...(inApp ? { inApp } : {}),
+    ...(job.worktree ? { worktree: job.worktree } : {})
+  };
+  if (options.background || inApp) {
     const { payload } = enqueueBackgroundTask(cwd, job, request);
     outputCommandResult(payload, renderQueuedTaskLaunch(payload, inApp), options.json);
     return;
   }
 
-  const job = buildTaskJob(workspaceRoot, taskMetadata, readOnly);
   await runForegroundCommand(
     job,
-    (progress) =>
-      executeTaskRun({
-        cwd,
-        model,
-        effort,
-        prompt,
-        readOnly,
-        noBrowser,
-        resumeLast,
-        resumeThreadId,
-        jobId: job.id,
-        onProgress: progress
-      }),
+    (onProgress) => executeTaskRun({ ...request, onProgress }),
     { json: options.json }
   );
+}
+
+function handleWorktreeCommand(argv) {
+  const { options, positionals } = parseCommandInput(argv, {
+    valueOptions: ["cwd"],
+    booleanOptions: ["force", "json"]
+  });
+  if (positionals.length > 2) {
+    throw new Error("Pass only the worktree action and its job ID.");
+  }
+  const [action, jobId] = positionals;
+  const { payload, rendered } = runWorktreeCommand(resolveCommandCwd(options), action, jobId, options);
+  outputCommandResult(payload, rendered, options.json);
 }
 
 async function handleTransfer(argv) {
@@ -1258,6 +1272,9 @@ async function main() {
       break;
     case "task":
       await handleTask(argv);
+      break;
+    case "worktree":
+      handleWorktreeCommand(argv);
       break;
     case "transfer":
       await handleTransfer(argv);

@@ -656,10 +656,10 @@ async function captureTurn(client, threadId, startRequest, options = {}) {
   }
 }
 
-async function withAppServer(cwd, { jobId }, fn) {
+async function withAppServer(cwd, { jobId, brokerCwd = cwd }, fn) {
   let client = null;
   try {
-    client = await CodexAppServerClient.connect(cwd, { startingJobId: jobId });
+    client = await CodexAppServerClient.connect(brokerCwd, { startingJobId: jobId });
     const result = await fn(client);
     await client.close();
     return result;

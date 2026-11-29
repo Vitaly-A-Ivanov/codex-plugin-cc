@@ -1,6 +1,6 @@
 ---
 description: Delegate investigation, an explicit fix request, or follow-up rescue work to the Codex rescue subagent
-argument-hint: "[--background|--wait] [--no-browser] [--resume|--fresh|--resume-id <thread-id>] [--in-app] [--model <model|spark>] [--effort <low|medium|high|xhigh|max|ultra>] [what Codex should investigate, solve, or continue]"
+argument-hint: "[--background|--wait] [--no-browser] [--worktree] [--resume|--fresh|--resume-id <thread-id>] [--in-app] [--model <model|spark>] [--effort <low|medium|high|xhigh|max|ultra>] [what Codex should investigate, solve, or continue]"
 allowed-tools: Bash(node:*), AskUserQuestion, Agent
 ---
 
@@ -20,6 +20,7 @@ Execution mode:
 - `--model` and `--effort` are runtime-selection flags for CLI tasks. The subagent omits them when forwarding `--in-app` and keeps them out of the natural-language task text.
 - Forward `--no-browser` to the subagent only when the user asks to run without the browser. It cannot be combined with `--in-app`.
 - Forward `--in-app` only when the user's request explicitly includes it. Pass it through to the subagent as a flag for opening a new chat in the Codex app and skip the prompt to resume a previous chat.
+- Forward `--worktree` to the subagent only when the user asks for an isolated worktree. Start a new task and skip the prompt to resume a previous chat. It cannot be combined with `--in-app`, a resume flag, or `--read-only`.
 - If the request includes `--resume`, do not ask whether to continue. The user already chose.
 - If the request includes `--resume-id <thread-id>`, forward it to the subagent and skip the prompt to choose a chat.
 - If the request includes `--fresh`, do not ask whether to continue. The user already chose.

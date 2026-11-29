@@ -142,6 +142,9 @@ function pushJobDetails(lines, job, options = {}) {
   if (job.summary) {
     lines.push(`  Summary: ${job.summary}`);
   }
+  if (job.worktree) {
+    lines.push(`  Branch: ${job.worktree.branch}`, `  Worktree: ${job.worktree.path}`);
+  }
   if (job.phase) {
     lines.push(`  Phase: ${job.phase}`);
   }
@@ -373,6 +376,20 @@ export function renderTaskResult(parsedResult, meta) {
   return chatOutput + folder + warning;
 }
 
+export function renderWorktreeResult(worktree, changes, jobId) {
+  return [
+    "",
+    `Worktree job: ${jobId}`,
+    `Branch: ${worktree.branch}`,
+    `Worktree: ${worktree.path}`,
+    "Commits:",
+    ...(changes.commits.length ? changes.commits.map((commit) => `- ${commit}`) : ["- No commits"]),
+    `Diff: ${changes.diffStat || "No committed changes"}`,
+    ...(changes.dirty ? ["Warning: The worktree has uncommitted changes."] : []),
+    ""
+  ].join("\n");
+}
+
 export function renderStatusReport(report) {
   const lines = [
     "# Codex Status",
@@ -439,6 +456,7 @@ export function renderJobStatusReport(job) {
 }
 
 export function renderStoredJobResult(job, storedJob) {
+  if (job.worktree && storedJob?.rendered) return storedJob.rendered;
   const threadId = storedJob?.threadId ?? job.threadId ?? null;
   const resumeCommand = threadId ? `codex resume ${threadId}` : null;
   const isTask = job.jobClass === "task" || job.kind === "task";
@@ -474,6 +492,10 @@ export function renderStoredJobResult(job, storedJob) {
   const selectionLine = modelSelectionLine(selection);
   if (selectionLine) {
     lines.push(selectionLine);
+  }
+
+  if (job.worktree) {
+    lines.push(`Branch: ${job.worktree.branch}`, `Worktree: ${job.worktree.path}`);
   }
 
   if (threadId && !hasChatLink) {
