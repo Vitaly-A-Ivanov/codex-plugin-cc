@@ -223,4 +223,11 @@ Results (29 Nov 2026):
 - Mac app click (go-ahead given): **pass**. A plugin job (default permissions from `config.toml`) used
   Codex's own computer-use tool (`cua_repl` `js`, 4 calls, no shell commands) to open Calculator's
   About window and read "Version 12.0 (225)", which matches Calculator's `Info.plist`. No changes needed.
-- Not yet run: FONT worktree job, `--in-app` hand-off, `codex update`.
+- FONT job (go-ahead given): **pass**. Run in a throwaway local clone of FONT (no remote, build folders
+  copied as APFS clones). The chat ran with `danger-full-access` and approval `never` from `config.toml`.
+  Codex created one doc file, ran `test/hrgo_font/db/candidate_holiday_requests_test.exs` against the
+  embedded test database ("1 passed") and committed it locally itself (`2d5926444`, only that file).
+  Claude reran the same test in the clone: "1 passed". The real FONT checkout was untouched. Codex
+  reported sandbox denials, but they came from its own wrapper: the brief said "do not read .env files",
+  so it shut out the tracked `.env.test`. Future briefs should name `.env` only, not every `.env*` file.
+- Not yet run: `--in-app` hand-off, `codex update`.
