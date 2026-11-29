@@ -34,6 +34,7 @@ Command selection:
 - If the forwarded request includes `--resume`, strip that token from the task text and add `--resume-last`.
 - If the forwarded request includes `--fresh`, strip that token from the task text and do not add `--resume-last`.
 - Forward `--resume-id <thread-id>` before the prompt to continue that exact chat. Keep the flag and ID out of the prompt text.
+- Put every flag (`--cwd`, `--read-only`, `--model`, `--effort`, `--background`, resume flags and the rest) before the task text. Everything from the first word of the task text onward is sent to Codex as prompt, so a flag placed after it is not applied.
 - `--resume`: always use `task --resume-last`, even if the request text is ambiguous.
 - `--fresh`: always use a fresh `task` run, even if the request sounds like a follow-up.
 - Supported `--effort` levels depend on the model. Sol's levels include low, medium, high, xhigh, max, ultra.
