@@ -178,7 +178,7 @@ Result (29 Nov): `LINK_STYLE = app-link`. `codex://threads/<id>` opened the plug
 **Interfaces:**
 - Produces: `buildNewThreadLink(prompt: string, marker: string) -> string` = `codex://threads/new?prompt=` + `encodeURIComponent(prompt + "\n\n" + marker)`; marker format `[codex-companion:<jobId>]`.
 - Produces: `openLink(url: string, options?: { env?: object }) -> void` runs `CODEX_COMPANION_OPEN_COMMAND` or `open` with the URL as one argument (no shell).
-- Produces: `findAppChat({ sessionsDir: string, marker: string, sinceMs: number }) -> { path: string, threadId: string, cwd: string } | null` — files under `sessionsDir/YYYY/MM/DD/` modified after `sinceMs`, whose `session_meta.payload.originator` is `"Codex Desktop"` and whose first `response_item` message with role `user` contains `marker`.
+- Produces: `findAppChat({ sessionsDir: string, marker: string, sinceMs: number }) -> { path: string, threadId: string, cwd: string } | null` — files under `sessionsDir/YYYY/MM/DD/` modified after `sinceMs`, whose `session_meta.payload.originator` is `"Codex Desktop"` and whose first real `response_item` message with role `user` contains `marker` (skipping the app's injected user messages that start with `# AGENTS.md instructions` or `<`; found in review, every real app chat starts with one).
 - Produces: `waitForAppChat({ sessionsDir, marker, sinceMs, timeoutMs, pollMs }) -> { threadId, cwd, finalMessage: string, status: "completed" | "timeout" }` — after a match, waits for an `event_msg` with `payload.type === "task_complete"` and returns `payload.last_agent_message`. Default `timeoutMs` 2 hours, `pollMs` 2000.
 
 - [ ] **Step 1: Failing tests** with temp session fixtures:

@@ -73,13 +73,23 @@ function matchAppChat(file, marker) {
   for (const record of records) {
     const item = record?.payload;
     if (record?.type === "response_item" && item?.type === "message" && item.role === "user") {
-      const hasMarker = Array.isArray(item.content) && item.content.some(
-        (part) => part?.type === "input_text" && typeof part.text === "string" && part.text.includes(marker)
-      );
+      const texts = Array.isArray(item.content)
+        ? item.content.filter((part) => part?.type === "input_text" && typeof part.text === "string").map((part) => part.text)
+        : [];
+      // The app injects AGENTS.md instructions and <...> context as user messages before the real prompt.
+      if (texts.length > 0 && texts.every(isInjectedContext)) {
+        continue;
+      }
+      const hasMarker = texts.some((text) => text.includes(marker));
       return hasMarker ? { path: file, threadId: session.id, cwd: session.cwd } : null;
     }
   }
   return null;
+}
+
+function isInjectedContext(text) {
+  const start = text.trimStart();
+  return start.startsWith("# AGENTS.md instructions") || start.startsWith("<");
 }
 
 export function findAppChat({ sessionsDir, marker, sinceMs }) {

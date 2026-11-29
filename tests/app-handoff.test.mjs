@@ -53,6 +53,25 @@ test("findAppChat matches only a new Desktop chat with the marker in its first u
   assert.deepEqual(findAppChat(query), { path: file, threadId: "right", cwd });
 });
 
+test("findAppChat skips the app's injected instructions before the user's prompt", (t) => {
+  const sessionsDir = makeSessionsDir(t);
+  const sinceMs = Date.now() - 1000;
+  const query = { sessionsDir, marker, sinceMs };
+  writeChat(sessionsDir, "injected-then-other", {
+    prompts: ["# AGENTS.md instructions for /app-project\n\n<INSTRUCTIONS>x</INSTRUCTIONS>", "Another task", marker]
+  });
+  assert.equal(findAppChat(query), null);
+
+  const file = writeChat(sessionsDir, "real-app-chat", {
+    prompts: [
+      "# AGENTS.md instructions for /app-project\n\n<INSTRUCTIONS>x</INSTRUCTIONS>",
+      "<environment_context>\n  <cwd>/app-project</cwd>\n</environment_context>",
+      `do the thing\n\n${marker}`
+    ]
+  });
+  assert.deepEqual(findAppChat(query), { path: file, threadId: "real-app-chat", cwd });
+});
+
 test("findAppChat ignores a chat created before the link even if it was modified later", (t) => {
   const sessionsDir = makeSessionsDir(t);
   const file = writeChat(sessionsDir, "older");
