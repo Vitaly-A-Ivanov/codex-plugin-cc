@@ -959,6 +959,37 @@ test("session start hook exports the Claude session id, transcript path, and plu
   );
 });
 
+test("repeated session starts replace managed exports and preserve unrelated lines", () => {
+  const repo = makeTempDir();
+  const envFile = path.join(repo, "claude-env.sh");
+  const unrelated = "# Keep this comment and the blank line.\r\n\r\nexport OTHER='one'\r\nexport OTHER='two'\r\n";
+  fs.writeFileSync(envFile,
+    "export CODEX_COMPANION_SESSION_ID='old-one'\n" + unrelated +
+    "export CODEX_COMPANION_SESSION_ID='old-two'\n");
+  const first = { id: "first", transcript: path.join(repo, "first.jsonl"), data: makeTempDir() };
+  const latest = { id: "latest", transcript: path.join(repo, "latest.jsonl"), data: makeTempDir() };
+
+  for (const { id, transcript, data } of [first, latest]) {
+    const result = run("node", [SESSION_HOOK, "SessionStart"], {
+      cwd: repo,
+      env: { ...testEnv(), CLAUDE_ENV_FILE: envFile, CLAUDE_PLUGIN_DATA: data },
+      input: JSON.stringify({ session_id: id, transcript_path: transcript })
+    });
+    assert.equal(result.status, 0, result.stderr);
+  }
+
+  const contents = fs.readFileSync(envFile, "utf8");
+  assert.ok(contents.includes(unrelated));
+  for (const [name, value] of [
+    ["CODEX_COMPANION_SESSION_ID", latest.id],
+    ["CODEX_COMPANION_TRANSCRIPT_PATH", latest.transcript],
+    ["CLAUDE_PLUGIN_DATA", latest.data]
+  ]) {
+    const prefix = `export ${name}=`;
+    assert.deepEqual(contents.split(/\r?\n/).filter((line) => line.startsWith(prefix)), [`${prefix}'${value}'`]);
+  }
+});
+
 test("write task output focuses on the Codex result without generic follow-up hints", () => {
   const repo = makeTempDir();
   const binDir = makeTempDir();

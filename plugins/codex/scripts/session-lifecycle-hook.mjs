@@ -32,11 +32,41 @@ function shellEscape(value) {
   return `'${String(value).replace(/'/g, `'\"'\"'`)}'`;
 }
 
-function appendEnvVar(name, value) {
-  if (!process.env.CLAUDE_ENV_FILE || value == null || value === "") {
+function updateEnvFile(values) {
+  const envFile = process.env.CLAUDE_ENV_FILE;
+  if (!envFile) {
     return;
   }
-  fs.appendFileSync(process.env.CLAUDE_ENV_FILE, `export ${name}=${shellEscape(value)}\n`, "utf8");
+  let current = "";
+  try {
+    current = fs.readFileSync(envFile, "utf8");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+
+  const exports = new Map(values.map(([name, value]) => [
+    name,
+    value == null || value === "" ? null : `export ${name}=${shellEscape(value)}\n`
+  ]));
+  const lines = current.split(/(?<=\n)/);
+  const seen = new Set();
+  // Keep the last assignment when the hook has no new value for a setting.
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const name = /^[ \t]*export[ \t]+([A-Za-z_][A-Za-z0-9_]*)=/.exec(lines[index])?.[1];
+    if (!exports.has(name)) continue;
+    lines[index] = seen.has(name) ? "" : exports.get(name) ?? lines[index];
+    seen.add(name);
+  }
+
+  let next = lines.join("");
+  for (const [name, line] of exports) {
+    if (!line || seen.has(name)) continue;
+    if (next && !next.endsWith("\n")) next += "\n";
+    next += line;
+  }
+  if (next !== current) {
+    fs.writeFileSync(envFile, next, "utf8");
+  }
 }
 
 function cleanupSessionJobs(cwd, sessionId) {
@@ -66,9 +96,11 @@ function cleanupSessionJobs(cwd, sessionId) {
 }
 
 function handleSessionStart(input) {
-  appendEnvVar(SESSION_ID_ENV, input.session_id);
-  appendEnvVar(TRANSCRIPT_PATH_ENV, input.transcript_path);
-  appendEnvVar(PLUGIN_DATA_ENV, process.env[PLUGIN_DATA_ENV]);
+  updateEnvFile([
+    [SESSION_ID_ENV, input.session_id],
+    [TRANSCRIPT_PATH_ENV, input.transcript_path],
+    [PLUGIN_DATA_ENV, process.env[PLUGIN_DATA_ENV]]
+  ]);
 }
 
 async function handleSessionEnd(input) {
