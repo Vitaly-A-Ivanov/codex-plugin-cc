@@ -496,6 +496,30 @@ rl.on("line", (line) => {
           break;
         }
 
+        if (BEHAVIOR === "unicode-line-separators") {
+          const notification = {
+            method: "item/completed",
+            params: {
+              threadId: thread.id,
+              turnId,
+              item: {
+                type: "agentMessage",
+                id: "msg_" + turnId,
+                text: "First\\u2028second\\u2029third",
+                phase: "final_answer"
+              }
+            }
+          };
+          const bytes = Buffer.from(JSON.stringify(notification) + "\\r\\n");
+          const split = bytes.indexOf(Buffer.from("\\u2028")) + 1;
+          process.stdout.write(bytes.subarray(0, split));
+          setTimeout(() => {
+            process.stdout.write(bytes.subarray(split));
+            send({ method: "turn/completed", params: { threadId: thread.id, turn: buildTurn(turnId, "completed") } });
+          }, 30);
+          break;
+        }
+
         if (
           BEHAVIOR === "with-subagent" ||
           BEHAVIOR === "with-subagent-same-chunk" ||

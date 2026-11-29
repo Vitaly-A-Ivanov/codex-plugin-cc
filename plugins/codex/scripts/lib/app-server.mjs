@@ -11,7 +11,6 @@ import fs from "node:fs";
 import net from "node:net";
 import process from "node:process";
 import { spawn } from "node:child_process";
-import readline from "node:readline";
 import { parseBrokerEndpoint } from "./broker-endpoint.mjs";
 import { ensureBrokerSession, loadBrokerSession } from "./broker-lifecycle.mjs";
 import { codexChildEnv, codexInvocation, resolveCodexBinary } from "./codex-binary.mjs";
@@ -106,14 +105,17 @@ class AppServerClientBase {
   }
 
   handleChunk(chunk) {
-    this.lineBuffer += chunk;
-    let newlineIndex = this.lineBuffer.indexOf("\n");
+    // JSON strings can contain U+2028 and U+2029. Only LF ends a message.
+    let start = 0;
+    let newlineIndex = chunk.indexOf("\n");
     while (newlineIndex !== -1) {
-      const line = this.lineBuffer.slice(0, newlineIndex);
-      this.lineBuffer = this.lineBuffer.slice(newlineIndex + 1);
+      const line = this.lineBuffer + chunk.slice(start, newlineIndex);
+      this.lineBuffer = "";
       this.handleLine(line);
-      newlineIndex = this.lineBuffer.indexOf("\n");
+      start = newlineIndex + 1;
+      newlineIndex = chunk.indexOf("\n", start);
     }
+    this.lineBuffer += chunk.slice(start);
   }
 
   handleLine(line) {
@@ -222,9 +224,13 @@ class SpawnedCodexAppServerClient extends AppServerClientBase {
       this.handleExit(detail);
     });
 
-    this.readline = readline.createInterface({ input: this.proc.stdout });
-    this.readline.on("line", (line) => {
-      this.handleLine(line);
+    this.proc.stdout.on("data", (chunk) => {
+      if (!this.closed) this.handleChunk(chunk);
+    });
+    this.proc.stdout.on("end", () => {
+      // Preserve a final message without a terminating newline.
+      if (!this.closed) this.handleLine(this.lineBuffer);
+      this.lineBuffer = "";
     });
 
     await this.request("initialize", {
@@ -241,10 +247,6 @@ class SpawnedCodexAppServerClient extends AppServerClientBase {
     }
 
     this.closed = true;
-
-    if (this.readline) {
-      this.readline.close();
-    }
 
     if (this.proc && !this.proc.killed) {
       this.proc.stdin.end();

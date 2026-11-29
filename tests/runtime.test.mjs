@@ -1282,6 +1282,20 @@ for (const { behavior, expectedStatus } of [
   });
 }
 
+test("a brokered task preserves Unicode line separators in the agent message", () => {
+  const repo = makeTempDir();
+  const binDir = makeTempDir();
+  installFakeCodex(binDir, "unicode-line-separators");
+  initGitRepo(repo);
+  const env = buildEnv(binDir);
+  const result = run("node", [SCRIPT, "task", "--json", "return the message"],
+    { cwd: repo, env });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).rawOutput, "First\u2028second\u2029third");
+  assert.ok(loadBrokerSession(repo)?.endpoint);
+});
+
 test("status marks a job with an exited worker as failed and keeps its ID and log", async () => {
   const repo = makeTempDir();
   const worker = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
