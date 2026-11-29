@@ -24,13 +24,13 @@ they already have.
 Add the marketplace in Claude Code:
 
 ```bash
-/plugin marketplace add openai/codex-plugin-cc
+/plugin marketplace add Vitaly-A-Ivanov/codex-plugin-cc
 ```
 
-Install the plugin:
+Install the plugin (this fork uses the marketplace name `vitaliy-codex`, so uninstall the official `codex@openai-codex` first):
 
 ```bash
-/plugin install codex@openai-codex
+/plugin install codex@vitaliy-codex
 ```
 
 Reload plugins:
