@@ -133,8 +133,8 @@ bridge is out of reach by design.
 - **Browser on for every job** (my decision, 29 Nov), including reviews, the stop-time review gate and
   read-only research. I accept that a read-only job can still click and type in my Chrome. Briefs and
   review prompts still tell Codex not to change anything in the browser unless the task asks for it.
-- The browser MCP is added only when it is configured (by `/codex:setup`), so the plugin still works on a
-  machine without it.
+- The browser MCP is added only when configured. `/codex:setup` saves the browser settings to
+  `~/.codex-companion/settings.json` and shows the file path.
 - Implementation by Codex from Claude's brief, following my global delegation rules; Claude reviews.
 - The fork is installed through the plugin manager under a different marketplace name, after the
   official `codex@openai-codex` is uninstalled, so the two never clash.
@@ -146,7 +146,6 @@ bridge is out of reach by design.
 - How `--in-app` matches the new app chat (suggested: a short marker line in the prompt, matched against
   the first user message of new `Codex Desktop` sessions) and the timeout.
 - How the effort list is read (`codex debug models` or `models_cache.json`).
-- Where the browser MCP settings live (plugin state file or environment).
 - Splitting `codex-companion.mjs` (1,073 lines) so new logic goes into new modules under `scripts/lib/`,
   without refactoring unrelated code.
 - Test layout, using the existing `node --test` suite and `tests/fake-codex-fixture.mjs`.

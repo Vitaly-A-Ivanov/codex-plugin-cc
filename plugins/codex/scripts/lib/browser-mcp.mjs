@@ -11,8 +11,8 @@ const TOKEN_ENV = "PLAYWRIGHT_MCP_EXTENSION_TOKEN";
 export const BROWSER_DEVELOPER_INSTRUCTIONS = "A Playwright browser connected to the user's signed-in Chrome is available. Do not submit forms, send messages, buy, delete or change data in the browser unless the task explicitly asks for it.";
 
 function settingsPath(env) {
-  const home = (process.platform === "win32" ? env.USERPROFILE : env.HOME) || os.homedir();
-  return path.resolve(env.CLAUDE_PLUGIN_DATA || path.join(home, ".codex-companion"), "settings.json");
+  const home = env.HOME || (process.platform === "win32" && env.USERPROFILE) || os.homedir();
+  return path.resolve(home, ".codex-companion", "settings.json");
 }
 
 function readSettings(file) {
@@ -84,9 +84,9 @@ export function buildBrowserThreadConfig(settings) {
   return inspectBrowser(settings).config;
 }
 
-export function getBrowserStatus(options) {
-  const { status, detail } = inspectBrowser(loadBrowserSettings(options));
-  return { status, ...(detail ? { detail } : {}) };
+export function getBrowserStatus({ env = process.env } = {}) {
+  const { status, detail } = inspectBrowser(loadBrowserSettings({ env }));
+  return { status, settingsPath: settingsPath(env), ...(detail ? { detail } : {}) };
 }
 
 export function updateBrowserSettings({ command, tokenFile, disable }, { cwd = process.cwd(), env = process.env } = {}) {

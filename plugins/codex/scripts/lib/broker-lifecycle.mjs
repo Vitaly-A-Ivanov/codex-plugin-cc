@@ -5,6 +5,7 @@ import path from "node:path";
 import process from "node:process";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { isRunningBrokerJob } from "./broker-activity.mjs";
 import { createBrokerEndpoint, parseBrokerEndpoint } from "./broker-endpoint.mjs";
 import { codexChildEnv, resolveCodexBinary } from "./codex-binary.mjs";
 import { listJobs, resolveStateDir } from "./state.mjs";
@@ -125,7 +126,7 @@ export async function ensureBrokerSession(cwd, options = {}) {
     }
     // The incoming job is already recorded as running before it opens a connection.
     const hasRunningJob = listJobs(cwd).some(
-      (job) => job.status === "running" && (!options.startingJobId || job.id !== options.startingJobId)
+      (job) => (!options.startingJobId || job.id !== options.startingJobId) && isRunningBrokerJob(job)
     );
     if (hasRunningJob) {
       return existing;

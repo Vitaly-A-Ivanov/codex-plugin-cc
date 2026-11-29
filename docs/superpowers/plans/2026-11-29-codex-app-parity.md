@@ -153,7 +153,7 @@ Result (29 Nov): `LINK_STYLE = app-link`. `codex://threads/<id>` opened the plug
 - Test: `tests/browser-mcp.test.mjs`, `tests/runtime.test.mjs`
 
 **Interfaces:**
-- Produces: settings file `${CLAUDE_PLUGIN_DATA or ~/.codex-companion}/settings.json` with `{ "browser": { "command": string, "args": string[], "tokenFile": string } | null }`. Default `args`: `["--extension"]`.
+- Produces: settings file `~/.codex-companion/settings.json` with `{ "browser": { "command": string, "args": string[], "tokenFile": string } | null }`. Default `args` are `["--extension"]`. Setup shows the file path.
 - Produces: `loadBrowserSettings(options?) -> settings.browser | null`, `buildBrowserThreadConfig(settings) -> { "mcp_servers.playwright": { command, args, env: { PLAYWRIGHT_MCP_EXTENSION_TOKEN: string } } } | null` (reads the token file; `null` and a setup warning if the file is missing or not mode `0600`).
 - Produces: `BROWSER_DEVELOPER_INSTRUCTIONS` (exact text): `A Playwright browser connected to the user's signed-in Chrome is available. Do not submit forms, send messages, buy, delete or change data in the browser unless the task explicitly asks for it.`
 

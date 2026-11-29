@@ -141,7 +141,9 @@ It supports `--background`, `--wait`, `--resume`, and `--fresh`. If you omit `--
 
 Tasks use the sandbox and approval settings from Codex's `config.toml` by default. Use `task --read-only` in the companion CLI to prevent file changes in CLI jobs. The old `--write` option is accepted for compatibility and has no effect.
 
-Use `/codex:rescue --in-app` or `task --in-app` to open a new chat with your prompt in the Codex app. Check the folder, model, effort, and permissions in the app, then press Send. The plugin tracks the chat as a background job for up to two hours. The result reports the folder the app used and warns if it differs from the requested folder. Start a fresh chat when using `--in-app`. The resume flags are unavailable for this option.
+Use `/codex:rescue --in-app` or `task --in-app` to open a new chat with your prompt in the Codex app. Check the folder, model, effort, and permissions in the app, then press Send. Omit `--read-only`, `--model`, `--effort`, and the resume flags when using `--in-app`. The plugin tracks the chat as a background job for up to two hours. The result reports the folder the app used and warns if it differs from the requested folder.
+
+If the app link would exceed 6,000 characters, the plugin saves the full prompt in a private file at `~/.codex-companion/handoff/<jobId>.md`. The app chat asks Codex to read that file. The file stays after the job finishes.
 
 Examples:
 
@@ -238,7 +240,7 @@ Install a pinned version of Playwright MCP and the Playwright browser extension 
 /codex:setup --browser-command /path/to/playwright-mcp --browser-token-file /path/to/private-token-file
 ```
 
-Setup saves the paths in `settings.json` under `CLAUDE_PLUGIN_DATA`, or under `~/.codex-companion` when `CLAUDE_PLUGIN_DATA` is unset. It reports whether the browser is configured or the executable or token file needs attention. Once configured, Codex can use Playwright with your signed-in Chrome in new and resumed tasks, reviews, and stop-time reviews. This includes `--read-only` tasks. The browser instructions tell Codex to make changes only when the task explicitly asks for them.
+Setup saves the browser settings in `~/.codex-companion/settings.json` and shows the file path. It reports whether the browser is configured or the executable or token file needs attention. Once configured, Codex can use Playwright with your signed-in Chrome in new and resumed tasks, reviews, and stop-time reviews. This includes `--read-only` tasks. The browser instructions tell Codex to make changes only when the task explicitly asks for them.
 
 Run `/codex:setup --disable-browser` to turn off the browser.
 

@@ -200,6 +200,12 @@ test("rescue forwards --in-app only when the user includes it", () => {
   }
 });
 
+test("rescue agent and skill omit CLI settings for in-app tasks", () => {
+  for (const file of ["agents/codex-rescue.md", "skills/codex-cli-runtime/SKILL.md"]) {
+    assert.match(read(file), /When forwarding `--in-app`, omit `--read-only`, `--model` and `--effort`/i, file);
+  }
+});
+
 test("transfer, result, and cancel commands are exposed as deterministic runtime entrypoints", () => {
   const transfer = read("commands/transfer.md");
   const result = read("commands/result.md");

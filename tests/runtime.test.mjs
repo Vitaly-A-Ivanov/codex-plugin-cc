@@ -14,7 +14,7 @@ import { createBrokerEndpoint, parseBrokerEndpoint } from "../plugins/codex/scri
 import {
   ensureBrokerSession, loadBrokerSession, saveBrokerSession, sendBrokerShutdown, spawnBrokerProcess, waitForBrokerEndpoint
 } from "../plugins/codex/scripts/lib/broker-lifecycle.mjs";
-import { resolveJobFile, resolveStateDir, upsertJob } from "../plugins/codex/scripts/lib/state.mjs";
+import { listJobs, resolveJobFile, resolveStateDir, upsertJob } from "../plugins/codex/scripts/lib/state.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PLUGIN_ROOT = path.join(ROOT, "plugins", "codex");
@@ -118,18 +118,32 @@ for (const configured of [false, true]) {
   });
 }
 
-test("setup saves the browser paths, reports a missing command and can disable the browser", () => {
+test("setup saves browser settings under HOME for tasks even with CLAUDE_PLUGIN_DATA set", () => {
   const binDir = makeTempDir();
   installFakeCodex(binDir);
   const { env, settingsFile, command, tokenFile } = browserFixture(binDir, { configured: false });
-  const cli = (...args) => run("node", [SCRIPT, "setup", "--json", ...args], { cwd: binDir, env });
+  const pluginData = path.join(binDir, "plugin-data");
+  const setupEnv = { ...env, CLAUDE_PLUGIN_DATA: pluginData };
+  const cli = (...args) => run("node", [SCRIPT, "setup", "--json", ...args], { cwd: binDir, env: setupEnv });
   const setup = cli("--browser-command", command, "--browser-token-file", tokenFile);
   assert.equal(setup.status, 0);
+  assert.ok(fs.existsSync(settingsFile), "Setup must write settings under HOME.");
+  assert.equal(fs.existsSync(path.join(pluginData, "settings.json")), false);
   assert.equal(JSON.parse(setup.stdout).browser.status, "configured");
+  assert.equal(JSON.parse(setup.stdout).browser.settingsPath, settingsFile);
   assert.ok(!setup.stdout.includes(BROWSER_TOKEN), "Setup output must keep the token private.");
   const stored = fs.readFileSync(settingsFile, "utf8");
   assert.ok(!stored.includes(BROWSER_TOKEN), "Settings must keep only the token file path.");
   assert.deepEqual(JSON.parse(stored), { browser: { command, args: ["--extension"], tokenFile } });
+
+  const setupText = run("node", [SCRIPT, "setup"], { cwd: binDir, env: setupEnv });
+  assert.equal(setupText.status, 0, setupText.stderr);
+  assert.ok(setupText.stdout.includes(settingsFile), "Setup must show the settings path.");
+
+  const task = run("node", [SCRIPT, "task", "x"], { cwd: binDir, env });
+  assert.equal(task.status, 0, task.stderr);
+  const state = JSON.parse(fs.readFileSync(path.join(binDir, "fake-codex-state.json"), "utf8"));
+  assertBrowserThreadParams(state.lastThreadStartParams, command);
 
   fs.unlinkSync(command);
   assert.equal(JSON.parse(cli().stdout).browser.status, "command missing");
@@ -1221,8 +1235,12 @@ test("task --background enqueues a detached worker and exposes per-job status", 
   assert.match(resultPayload.storedJob.rendered, /Handled the requested task/);
 });
 
-for (const flags of [[], ["--background"]]) {
-  test(`task --in-app opens and tracks a new Desktop chat ${flags.length ? "with" : "without"} --background`, {
+for (const { name, flags, prompt } of [
+  { name: "opens and tracks a Desktop chat without --background", flags: [], prompt: "x" },
+  { name: "opens and tracks a Desktop chat with --background", flags: ["--background"], prompt: "x" },
+  { name: "opens a Desktop chat with a private handoff file for a 20 KB prompt", flags: [], prompt: "& ".repeat(10240) }
+]) {
+  test(`task --in-app ${name}`, {
     skip: process.platform === "win32"
   }, async () => {
     const cwd = makeTempDir();
@@ -1251,7 +1269,7 @@ fs.writeFileSync(${JSON.stringify(sessionFile)}, records.map((record) => JSON.st
     env.CODEX_COMPANION_OPEN_COMMAND = openCommand;
     const cli = (...args) => run("node", [SCRIPT, ...args, "--cwd", cwd], { cwd: binDir, env });
 
-    const launched = cli("task", "--in-app", ...flags, "--json", "x");
+    const launched = cli("task", "--in-app", ...flags, "--json", prompt);
     assert.equal(launched.status, 0, launched.stderr);
     const { jobId, status } = JSON.parse(launched.stdout);
     assert.equal(status, "queued");
@@ -1259,10 +1277,23 @@ fs.writeFileSync(${JSON.stringify(sessionFile)}, records.map((record) => JSON.st
     const waited = cli("status", jobId, "--wait", "--timeout-ms", "5000", "--poll-interval-ms", "100", "--json");
     assert.equal(waited.status, 0, waited.stderr);
     assert.equal(JSON.parse(waited.stdout).job.status, "completed");
+    assert.equal(listJobs(cwd).find((job) => job.id === jobId)?.kind, "in-app");
 
     const args = JSON.parse(fs.readFileSync(argsFile, "utf8"));
     assert.equal(args.length, 1);
-    assert.equal(new URL(args[0]).searchParams.get("prompt"), `x\n\n[codex-companion:${jobId}]`);
+    const marker = `[codex-companion:${jobId}]`;
+    const linkPrompt = new URL(args[0]).searchParams.get("prompt");
+    if (prompt === "x") {
+      assert.equal(linkPrompt, `x\n\n${marker}`);
+    } else {
+      const handoffDir = path.join(env.HOME, ".codex-companion", "handoff");
+      const promptFile = path.join(handoffDir, `${jobId}.md`);
+      assert.ok(args[0].length < 6000, "The handoff link must fit in 6000 characters.");
+      assert.equal(linkPrompt, `Read and follow ${promptFile}\n\n${marker}`);
+      assert.ok(fs.readFileSync(promptFile, "utf8") === prompt, "The handoff file must contain the whole prompt.");
+      assert.equal(fs.statSync(handoffDir).mode & 0o777, 0o700);
+      assert.equal(fs.statSync(promptFile).mode & 0o777, 0o600);
+    }
     assert.equal(fs.existsSync(path.join(binDir, "fake-codex-state.json")), false);
 
     const result = cli("result", jobId);
@@ -1286,6 +1317,20 @@ test("task --in-app rejects both resume flags", () => {
     assert.match(result.stderr, /--in-app.*--resume-last/);
   }
 });
+
+for (const flags of [["--read-only"], ["--model", "spark"], ["--effort", "high"]]) {
+  test(`task --in-app rejects ${flags[0]} without queuing a job`, () => {
+    const cwd = makeTempDir();
+    installFakeCodex(cwd);
+    const env = { ...buildEnv(cwd), CODEX_COMPANION_OPEN_COMMAND: path.join(cwd, "unused-opener") };
+
+    const result = run("node", [SCRIPT, "task", "--in-app", ...flags, "x"], { cwd, env });
+
+    assert.notEqual(result.status, 0);
+    assert.equal(result.stderr.trim(), "--in-app runs in the Codex app with the app's own permissions, model and effort. Remove --read-only, --model and --effort, or run without --in-app.");
+    assert.deepEqual(listJobs(cwd), []);
+  });
+}
 
 test("review rejects focus text because it is native-review only", () => {
   const repo = makeTempDir();
@@ -2513,6 +2558,23 @@ test("a broker keeps a streaming turn alive after its client disconnects", async
   assert.equal(child.exitCode, 0);
 });
 
+test("a broker exits and removes its socket and pid file when Codex dies during a turn", async (t) => {
+  const { child, cwd, endpoint, pidFile } = await startIdleTestBroker(t, "exit-during-turn");
+  const client = await CodexAppServerClient.connect(cwd, { brokerEndpoint: endpoint });
+  try {
+    const { thread } = await client.request("thread/start", { cwd });
+    const { turn } = await client.request("turn/start", { threadId: thread.id, input: [{ type: "text", text: "look" }] });
+    assert.equal(turn.status, "inProgress");
+  } finally {
+    await client.close();
+  }
+
+  await waitFor(() => child.exitCode !== null, { timeoutMs: 3000 });
+  assert.equal(child.exitCode, 0);
+  assert.equal(fs.existsSync(parseBrokerEndpoint(endpoint).path), false);
+  assert.equal(fs.existsSync(pidFile), false);
+});
+
 function prepareBrokerVersionChange(t) {
   const cwd = makeScratchDir();
   const firstBin = path.join(cwd, "first bin");
@@ -2534,9 +2596,12 @@ function prepareBrokerVersionChange(t) {
 
 test("a running job keeps its broker when the pinned Codex changes", { skip: process.platform === "win32" }, async (t) => {
   const { cwd, firstEnv, secondEnv } = prepareBrokerVersionChange(t);
+  const worker = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  const exited = once(worker, "exit");
+  t.after(async () => { worker.kill(); await exited; });
   const firstBroker = await ensureBrokerSession(cwd, { env: firstEnv });
   assert.ok(firstBroker?.pid);
-  upsertJob(cwd, { id: "task-running", status: "running" });
+  upsertJob(cwd, { id: "task-running", status: "running", pid: worker.pid });
 
   const broker = await ensureBrokerSession(cwd, { env: secondEnv });
 
@@ -2545,6 +2610,39 @@ test("a running job keeps its broker when the pinned Codex changes", { skip: pro
   assert.deepEqual(loadBrokerSession(cwd), firstBroker);
   assert.equal(await waitForBrokerEndpoint(firstBroker.endpoint), true);
   assert.equal(run("/bin/ps", ["-p", String(firstBroker.pid), "-o", "pid="]).stdout.trim(), String(firstBroker.pid));
+});
+
+test("an exited worker and a missing worker PID do not block broker replacement", async (t) => {
+  const { cwd, firstEnv, secondEnv } = prepareBrokerVersionChange(t);
+  const worker = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+  await once(worker, "exit");
+  const firstBroker = await ensureBrokerSession(cwd, { env: firstEnv });
+  assert.ok(firstBroker?.pid);
+  upsertJob(cwd, { id: "task-orphaned", status: "running", pid: worker.pid });
+  upsertJob(cwd, { id: "task-missing-pid", status: "running" });
+  const jobs = listJobs(cwd);
+
+  const broker = await ensureBrokerSession(cwd, { env: secondEnv });
+
+  assert.equal(broker?.codexVersion, "0.171.0");
+  assert.notEqual(broker.pid, firstBroker.pid);
+  assert.equal(fs.existsSync(firstBroker.pidFile), false);
+  assert.deepEqual(listJobs(cwd), jobs);
+});
+
+test("a running in-app job does not block broker replacement", async (t) => {
+  const { cwd, firstEnv, secondEnv } = prepareBrokerVersionChange(t);
+  const worker = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  const exited = once(worker, "exit");
+  t.after(async () => { worker.kill(); await exited; });
+  const firstBroker = await ensureBrokerSession(cwd, { env: firstEnv });
+  assert.ok(firstBroker?.pid);
+  upsertJob(cwd, { id: "task-in-app", status: "running", pid: worker.pid, kind: "in-app" });
+
+  const broker = await ensureBrokerSession(cwd, { env: secondEnv });
+
+  assert.equal(broker?.codexVersion, "0.171.0");
+  assert.notEqual(broker.pid, firstBroker.pid);
 });
 
 test("tasks replace the broker when the pinned Codex changes", { skip: process.platform === "win32" }, async (t) => {

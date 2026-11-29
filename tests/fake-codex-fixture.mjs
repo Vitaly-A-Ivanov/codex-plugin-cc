@@ -463,6 +463,11 @@ rl.on("line", (line) => {
 	        saveState(state);
 	        send({ id: message.id, result: { turn: buildTurn(turnId) } });
 
+        if (BEHAVIOR === "exit-during-turn") {
+          setTimeout(() => process.exit(1), 150);
+          break;
+        }
+
         let payload = message.params.outputSchema && message.params.outputSchema.properties && message.params.outputSchema.properties.verdict
           ? structuredReviewPayload(prompt)
           : taskPayload(prompt, thread.name && thread.name.startsWith("Codex Companion Task") && prompt.includes("Continue from the current thread state"));
@@ -669,6 +674,8 @@ export function buildEnv(binDir, codexHome = path.join(binDir, "codex-home")) {
   fs.writeFileSync(path.join(codexHome, "auth.json"), '{"auth_mode":"chatgpt"}');
   return {
     ...testEnv(),
+    HOME: binDir,
+    USERPROFILE: binDir,
     PATH: `${binDir}${path.delimiter}${process.env.PATH}`,
     CODEX_HOME: codexHome,
     CODEX_COMPANION_BROKER_IDLE_MS: "30000",

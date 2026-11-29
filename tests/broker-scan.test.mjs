@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -42,23 +44,31 @@ test("setup --stop-stale skips a busy broker and sends SIGTERM only to the stale
   assert.deepEqual(signals, [[746, "SIGTERM"]]);
 });
 
-test("setup checks both plugin state folders before stopping stale brokers", (t) => {
+test("setup checks both plugin state folders for live workers before stopping stale brokers", async (t) => {
   const root = makeTempDir();
+  const liveWorker = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  const liveWorkerExit = once(liveWorker, "exit");
+  t.after(async () => { liveWorker.kill(); await liveWorkerExit; });
+  const deadWorker = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+  await once(deadWorker, "exit");
   const officialStateRoot = path.join(root, "official-state");
   const localCwd = path.join(root, "local-job");
   const officialCwd = path.join(root, "official-job");
-  const idleCwd = path.join(root, "idle");
-  for (const cwd of [localCwd, officialCwd, idleCwd]) fs.mkdirSync(cwd);
-  const stateDir = resolveStateDir(localCwd);
+  const orphanedCwd = path.join(root, "orphaned-job");
+  for (const cwd of [localCwd, officialCwd, orphanedCwd]) fs.mkdirSync(cwd);
+  const localStateDir = resolveStateDir(localCwd);
+  const orphanedStateDir = resolveStateDir(orphanedCwd);
   t.after(() => {
-    fs.rmSync(stateDir, { recursive: true, force: true });
+    fs.rmSync(localStateDir, { recursive: true, force: true });
+    fs.rmSync(orphanedStateDir, { recursive: true, force: true });
     fs.rmSync(root, { recursive: true, force: true });
   });
-  for (const dir of [stateDir, path.join(officialStateRoot, path.basename(resolveStateDir(officialCwd)))]) {
+  const officialStateDir = path.join(officialStateRoot, path.basename(resolveStateDir(officialCwd)));
+  for (const [dir, pid] of [[localStateDir, liveWorker.pid], [officialStateDir, liveWorker.pid], [orphanedStateDir, deadWorker.pid]]) {
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "state.json"), '{"jobs":[{"status":"running"}]}');
+    fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ jobs: [{ status: "running", pid }] }));
   }
-  const brokers = [localCwd, officialCwd, idleCwd].map((cwd, i) => ({
+  const brokers = [localCwd, officialCwd, orphanedCwd].map((cwd, i) => ({
     pid: 401 + i,
     elapsedSeconds: 10000000,
     cwd,
@@ -74,4 +84,13 @@ test("setup checks both plugin state folders before stopping stale brokers", (t)
     skipped: [401, 402]
   });
   assert.deepEqual(signals, [[403, "SIGTERM"]]);
+
+  // An older in-app job may carry only the marker in its saved request.
+  fs.writeFileSync(path.join(localStateDir, "state.json"), JSON.stringify({
+    jobs: [{ status: "running", pid: liveWorker.pid, request: { inApp: true } }]
+  }));
+  assert.deepEqual(collectBrokerReport({ ...options, stopStale: true }).staleBrokers, {
+    stopped: [401, 403],
+    skipped: [402]
+  });
 });

@@ -247,6 +247,8 @@ async function main() {
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);
   server.listen(listenTarget.path, updateIdleTimer);
+  await appClient.exitPromise;
+  await shutdown();
 }
 
 main().catch((error) => {

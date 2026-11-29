@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { isRunningBrokerJob } from "./broker-activity.mjs";
 import { getBrokerIdleMs, loadBrokerSession } from "./broker-lifecycle.mjs";
 import { resolveStateDir } from "./state.mjs";
 
@@ -65,7 +66,7 @@ export function stopStaleBrokers({ idleMs, isBusy, brokers = listRunningBrokers(
 function hasRunningJobs(stateFile) {
   try {
     const { jobs } = JSON.parse(fs.readFileSync(stateFile, "utf8"));
-    return !Array.isArray(jobs) || jobs.some((job) => job.status === "running");
+    return !Array.isArray(jobs) || jobs.some(isRunningBrokerJob);
   } catch (error) {
     // Keep the broker if its state exists but cannot be read safely.
     return error.code !== "ENOENT";

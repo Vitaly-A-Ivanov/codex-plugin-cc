@@ -612,10 +612,10 @@ function createTrackedProgress(job, options = {}) {
   };
 }
 
-function buildTaskJob(workspaceRoot, taskMetadata, readOnly) {
+function buildTaskJob(workspaceRoot, taskMetadata, readOnly, inApp = false) {
   return createCompanionJob({
     prefix: "task",
-    kind: "task",
+    kind: inApp ? "in-app" : "task",
     title: taskMetadata.title,
     workspaceRoot,
     jobClass: "task",
@@ -794,6 +794,9 @@ async function handleTask(argv) {
   });
 
   const inApp = Boolean(options["in-app"]);
+  if (inApp && ["read-only", "model", "effort"].some((flag) => Object.hasOwn(options, flag))) {
+    throw new Error("--in-app runs in the Codex app with the app's own permissions, model and effort. Remove --read-only, --model and --effort, or run without --in-app.");
+  }
   const resumeLast = Boolean(options["resume-last"] || options.resume);
   if (inApp && resumeLast) {
     throw new Error("--in-app opens a new chat and cannot be combined with --resume-last or --resume.");
@@ -801,8 +804,8 @@ async function handleTask(argv) {
 
   const cwd = resolveCommandCwd(options);
   const workspaceRoot = resolveCommandWorkspace(options);
-  const model = inApp ? null : normalizeRequestedModel(options.model);
-  const effort = inApp ? null : normalizeReasoningEffort(options.effort, model);
+  const model = normalizeRequestedModel(options.model);
+  const effort = normalizeReasoningEffort(options.effort, model);
   const prompt = readTaskPrompt(cwd, options, positionals);
 
   const fresh = Boolean(options.fresh);
@@ -822,7 +825,7 @@ async function handleTask(argv) {
     }
     requireTaskRequest(prompt, resumeLast);
 
-    const job = buildTaskJob(workspaceRoot, taskMetadata, readOnly);
+    const job = buildTaskJob(workspaceRoot, taskMetadata, readOnly, inApp);
     const request = buildTaskRequest({
       cwd,
       model,

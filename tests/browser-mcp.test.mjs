@@ -12,10 +12,10 @@ import { makeTempDir, writeExecutable } from "./helpers.mjs";
 
 const TOKEN = "tok-SECRET-123";
 
-test("browser settings use the plugin data folder and default to extension mode", (t) => {
+test("browser settings use the home folder and default to extension mode", (t) => {
   const dir = makeTempDir();
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const options = { env: { CLAUDE_PLUGIN_DATA: dir } };
+  const options = { env: { HOME: dir, USERPROFILE: dir, CLAUDE_PLUGIN_DATA: path.join(dir, "plugin-data") } };
   const command = path.join(dir, "playwright mcp");
   const tokenFile = path.join(dir, "browser-token");
   writeExecutable(command, "#!/bin/sh\nexit 1\n");
@@ -23,7 +23,9 @@ test("browser settings use the plugin data folder and default to extension mode"
 
   assert.equal(loadBrowserSettings(options), null);
   assert.equal(buildBrowserThreadConfig(null), null);
-  fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ browser: { command, tokenFile } }));
+  const settingsDir = path.join(dir, ".codex-companion");
+  fs.mkdirSync(settingsDir);
+  fs.writeFileSync(path.join(settingsDir, "settings.json"), JSON.stringify({ browser: { command, tokenFile } }));
 
   const settings = loadBrowserSettings(options);
   assert.deepEqual(settings, { command, args: ["--extension"], tokenFile });

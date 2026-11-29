@@ -8,6 +8,7 @@ import { codexChildEnv } from "./codex-binary.mjs";
 
 const DEFAULT_TIMEOUT_MS = 2 * 60 * 60 * 1000;
 const DEFAULT_POLL_MS = 2000;
+const MAX_LINK_LENGTH = 6000;
 
 export function buildNewThreadLink(prompt, marker) {
   return "codex://threads/new?prompt=" + encodeURIComponent(prompt + "\n\n" + marker);
@@ -155,7 +156,14 @@ export async function waitForAppChat({
 export function runAppHandoff({ prompt, jobId }) {
   const sessionsDir = path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"), "sessions");
   const marker = `[codex-companion:${jobId}]`;
-  const url = buildNewThreadLink(prompt, marker);
+  let url = buildNewThreadLink(prompt, marker);
+  if (url.length > MAX_LINK_LENGTH) {
+    const handoffDir = path.resolve(process.env.HOME || os.homedir(), ".codex-companion", "handoff");
+    fs.mkdirSync(handoffDir, { recursive: true, mode: 0o700 });
+    const file = path.join(handoffDir, `${jobId}.md`);
+    fs.writeFileSync(file, prompt, { mode: 0o600, flag: "wx" });
+    url = buildNewThreadLink(`Read and follow ${file}`, marker);
+  }
   const sinceMs = Date.now();
   openLink(url);
   return waitForAppChat({ sessionsDir, marker, sinceMs });

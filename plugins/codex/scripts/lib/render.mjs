@@ -187,6 +187,7 @@ export function renderSetupReport(report) {
     `- ChatGPT sign-in: ${report.signIn.mode === "chatgpt" ? "configured" : `required (${report.signIn.mode})`}`,
     `- auth: ${report.auth.detail}`,
     `- browser: ${report.browser.status}${report.browser.detail ? `. ${report.browser.detail}` : ""}`,
+    `- browser settings file: ${report.browser.settingsPath}`,
     `- session runtime: ${report.sessionRuntime.label}`,
     `- review gate: ${report.reviewGateEnabled ? "enabled" : "disabled"}`,
     ""
