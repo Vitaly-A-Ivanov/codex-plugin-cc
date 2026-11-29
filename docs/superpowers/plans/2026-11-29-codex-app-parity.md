@@ -44,7 +44,7 @@ Codex writes the code, runs `npm test` and commits locally on `vitaliy/codex-app
 - [ ] **Step 2:** `open "codex://threads/<id>"` and look at the Codex app (screenshot with computer use, or ask the user).
 - [ ] **Step 3:** Record the result in this plan: `LINK_STYLE = app-link` if the chat opened, otherwise `LINK_STYLE = resume-command`. Task 3 uses it.
 
-Result: `LINK_STYLE = ____`
+Result (29 Nov): `LINK_STYLE = app-link`. `codex://threads/<id>` opened the plugin chat in the Codex app. While the plugin's broker was still running, the app showed "This is open in another app" with Retry and Branch chat; Task 5's idle shutdown releases it. Task 3's result line should add: `(If the app says it is open in another app, wait for the job to finish or use Branch chat.)`
 
 ### Task 2: Codex program choice, clean environment, sign-in check
 
