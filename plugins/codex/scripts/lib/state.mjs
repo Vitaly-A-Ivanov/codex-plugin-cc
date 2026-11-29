@@ -1,8 +1,11 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import process from "node:process";
+import { performance } from "node:perf_hooks";
 
+import { getProcessLiveness } from "./process.mjs";
 import { resolveWorkspaceRoot } from "./workspace.mjs";
 
 const STATE_VERSION = 1;
@@ -11,6 +14,9 @@ const FALLBACK_STATE_ROOT_DIR = path.join(os.tmpdir(), "codex-companion");
 const STATE_FILE_NAME = "state.json";
 const JOBS_DIR_NAME = "jobs";
 const MAX_JOBS = 50;
+const LOCK_WAIT_MS = 10_000;
+const EMPTY_LOCK_STALE_MS = 5_000;
+const lockWait = new Int32Array(new SharedArrayBuffer(4));
 
 function nowIso() {
   return new Date().toISOString();
@@ -89,9 +95,8 @@ function removeFileIfExists(filePath) {
   }
 }
 
-export function saveState(cwd, state) {
+function saveStateLocked(cwd, state) {
   const previousJobs = loadState(cwd).jobs;
-  ensureStateDir(cwd);
   const nextJobs = pruneJobs(state.jobs ?? []);
   const nextState = {
     version: STATE_VERSION,
@@ -102,6 +107,15 @@ export function saveState(cwd, state) {
     jobs: nextJobs
   };
 
+  const stateFile = resolveStateFile(cwd);
+  const tempFile = `${stateFile}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(tempFile, `${JSON.stringify(nextState, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    fs.renameSync(tempFile, stateFile);
+  } finally {
+    fs.rmSync(tempFile, { force: true });
+  }
+
   const retainedIds = new Set(nextJobs.map((job) => job.id));
   for (const job of previousJobs) {
     if (retainedIds.has(job.id)) {
@@ -111,14 +125,63 @@ export function saveState(cwd, state) {
     removeFileIfExists(job.logFile);
   }
 
-  fs.writeFileSync(resolveStateFile(cwd), `${JSON.stringify(nextState, null, 2)}\n`, "utf8");
   return nextState;
 }
 
+function removeStaleLock(lockFile) {
+  try {
+    const original = fs.statSync(lockFile);
+    const pid = Number(fs.readFileSync(lockFile, "utf8"));
+    const hasOwner = Number.isInteger(pid) && pid > 0;
+    // Give a new owner time to write its PID after the exclusive create.
+    if (hasOwner ? getProcessLiveness(pid) !== false : Date.now() - original.mtimeMs < EMPTY_LOCK_STALE_MS) {
+      return;
+    }
+    const current = fs.statSync(lockFile);
+    if (current.ino === original.ino && current.dev === original.dev && current.mtimeMs === original.mtimeMs) {
+      fs.unlinkSync(lockFile);
+    }
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+}
+
+function withStateLock(cwd, operation) {
+  ensureStateDir(cwd);
+  const lockFile = path.join(resolveStateDir(cwd), "state.lock");
+  const deadline = performance.now() + LOCK_WAIT_MS;
+  let fd;
+  while (fd === undefined) {
+    try {
+      fd = fs.openSync(lockFile, "wx", 0o600);
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      if (performance.now() >= deadline) {
+        throw new Error(`Timed out waiting for the Codex job state lock: ${lockFile}`);
+      }
+      removeStaleLock(lockFile);
+      Atomics.wait(lockWait, 0, 0, 10);
+    }
+  }
+  try {
+    fs.writeFileSync(fd, `${process.pid}\n`);
+    return operation();
+  } finally {
+    fs.closeSync(fd);
+    fs.rmSync(lockFile, { force: true });
+  }
+}
+
+export function saveState(cwd, state) {
+  return withStateLock(cwd, () => saveStateLocked(cwd, state));
+}
+
 export function updateState(cwd, mutate) {
-  const state = loadState(cwd);
-  mutate(state);
-  return saveState(cwd, state);
+  return withStateLock(cwd, () => {
+    const state = loadState(cwd);
+    mutate(state);
+    return saveStateLocked(cwd, state);
+  });
 }
 
 export function generateJobId(prefix = "job") {

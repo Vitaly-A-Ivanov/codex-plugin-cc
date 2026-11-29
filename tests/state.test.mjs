@@ -3,11 +3,62 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 
 import { clearClaudeSessionEnv, makeTempDir } from "./helpers.mjs";
-import { resolveJobFile, resolveJobLogFile, resolveStateDir, resolveStateFile, saveState } from "../plugins/codex/scripts/lib/state.mjs";
+import { listJobs, resolveJobFile, resolveJobLogFile, resolveStateDir, resolveStateFile, saveState, upsertJob } from "../plugins/codex/scripts/lib/state.mjs";
 
 test.before(() => clearClaudeSessionEnv(process.env));
+
+test("parallel workers keep every job's terminal status", { timeout: 15_000 }, async (t) => {
+  const workspace = makeTempDir();
+  const stateModule = new URL("../plugins/codex/scripts/lib/state.mjs", import.meta.url).href;
+  const jobIds = Array.from({ length: 8 }, (_, index) => `job-${index}`);
+  const workers = jobIds.map((id) => {
+    upsertJob(workspace, { id, status: "running" });
+    const worker = spawn(process.execPath, ["--input-type=module", "-e", `
+      import { updateState } from ${JSON.stringify(stateModule)};
+      const [workspace, id] = process.argv.slice(1);
+      process.once("message", () => {
+        updateState(workspace, (state) => {
+          // Hold the old snapshot long enough for the other workers to read it.
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+          state.jobs.find((job) => job.id === id).status = "completed";
+        });
+        process.disconnect();
+      });
+      process.send("ready");
+    `, workspace, id], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
+    t.after(() => {
+      if (worker.exitCode === null && worker.signalCode === null) worker.kill();
+    });
+    return { worker, ready: once(worker, "message"), exit: once(worker, "exit") };
+  });
+  await Promise.all(workers.map(({ ready }) => ready));
+  for (const { worker } of workers) worker.send("update");
+  for (const { exit } of workers) assert.deepEqual(await exit, [0, null]);
+
+  const completedIds = listJobs(workspace)
+    .filter((job) => job.status === "completed")
+    .map((job) => job.id)
+    .sort();
+  assert.deepEqual(completedIds, jobIds);
+});
+
+test("an abandoned state lock is removed on the next update", async () => {
+  const workspace = makeTempDir();
+  const lockFile = path.join(resolveStateDir(workspace), "state.lock");
+  fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+  const previousOwner = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+  await once(previousOwner, "exit");
+  fs.writeFileSync(lockFile, `${previousOwner.pid}\n`);
+
+  upsertJob(workspace, { id: "job-after-crash", status: "completed" });
+
+  assert.equal(listJobs(workspace)[0].id, "job-after-crash");
+  assert.equal(fs.existsSync(lockFile), false);
+});
 
 test("resolveStateDir uses a temp-backed per-workspace directory", () => {
   const workspace = makeTempDir();
