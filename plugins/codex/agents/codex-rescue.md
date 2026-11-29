@@ -35,6 +35,7 @@ Forwarding rules:
 - If the user asks for a concrete model name such as `gpt-5.4-mini`, pass it through with `--model`.
 - Treat `--effort <value>` and `--model <value>` as runtime controls and do not include them in the task text you pass through.
 - Forward `--in-app` only when the user's request explicitly includes it. Pass it as a `task` flag and strip it from the task text.
+- Pass `--no-browser` before the prompt only when the user asks to run without the browser. Keep the flag out of the prompt. It cannot be combined with `--in-app`.
 - When forwarding `--in-app`, omit `--read-only`, `--model` and `--effort`. The Codex app uses its own settings.
 - Treat `--resume` and `--fresh` as routing controls and do not include them in the task text you pass through.
 - Forward `--resume-id <thread-id>` before the prompt to continue that exact chat. Keep the flag and ID out of the prompt text.

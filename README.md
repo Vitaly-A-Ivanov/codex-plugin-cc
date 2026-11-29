@@ -244,7 +244,9 @@ Install a pinned version of Playwright MCP and the Playwright browser extension 
 
 Setup saves the browser settings in `~/.codex-companion/settings.json` and shows the file path. It reports whether the browser is configured or the executable or token file needs attention. Once configured, Codex can use Playwright with your signed-in Chrome in new and resumed tasks, reviews, and stop-time reviews. This includes `--read-only` tasks. The browser instructions tell Codex to make changes only when the task explicitly asks for them.
 
-Run `/codex:setup --disable-browser` to turn off the browser.
+Use `--no-browser` with `/codex:rescue`, `task`, `/codex:review`, or `/codex:adversarial-review` to skip Playwright for one job, including a resumed task. The Codex app uses its own browser settings, so `--no-browser` cannot be combined with `--in-app`.
+
+Run `/codex:setup --disable-browser` to turn off the browser for future jobs.
 
 #### Enabling review gate
 

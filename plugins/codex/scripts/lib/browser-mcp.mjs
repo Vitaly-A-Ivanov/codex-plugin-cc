@@ -129,8 +129,8 @@ export function updateBrowserSettings({ command, tokenFile, disable }, { cwd = p
   return disable ? "Disabled the Playwright browser." : "Saved the Playwright browser settings.";
 }
 
-export async function runWithBrowser(runChat, onProgress) {
-  const config = buildBrowserThreadConfig(loadBrowserSettings());
+export async function runWithBrowser(runChat, onProgress, { noBrowser } = {}) {
+  const config = noBrowser ? null : buildBrowserThreadConfig(loadBrowserSettings());
   if (!config) {
     return runChat({}, onProgress);
   }

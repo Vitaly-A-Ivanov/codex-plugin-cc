@@ -697,7 +697,8 @@ async function withDirectAppServer(cwd, fn) {
 function withChatAppServer(cwd, options, runChat) {
   return runWithBrowser(
     (browserOptions, onProgress) => withAppServer(cwd, options, (client) => runChat(client, browserOptions, onProgress)),
-    options.onProgress
+    options.onProgress,
+    { noBrowser: options.noBrowser }
   );
 }
 

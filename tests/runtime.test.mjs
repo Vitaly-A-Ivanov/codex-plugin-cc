@@ -97,6 +97,39 @@ test("browser MCP reaches task, read-only task, review and resumed threads", () 
   }
 });
 
+test("--no-browser omits Playwright setup for new and resumed jobs", () => {
+  const repo = makeTempDir();
+  const binDir = makeTempDir();
+  installFakeCodex(binDir);
+  initGitRepo(repo);
+  run("git", ["commit", "--allow-empty", "-m", "init"], { cwd: repo });
+  fs.writeFileSync(path.join(repo, "example.txt"), "new\n");
+  const { env, command } = browserFixture(binDir);
+  const cli = (...args) => run("node", [SCRIPT, ...args], { cwd: repo, env });
+  const state = () => JSON.parse(fs.readFileSync(path.join(binDir, "fake-codex-state.json"), "utf8"));
+
+  assert.equal(cli("task", "first task").status, 0);
+  const threadId = state().lastTurnStart.threadId;
+  for (const [subcommand, ...flags] of [
+    ["task"], ["task", "--resume-last"], ["task", "--resume-id", threadId],
+    ["review"], ["adversarial-review"]
+  ]) {
+    const args = subcommand === "task" ? ["check this"] : [];
+    const result = cli(subcommand, "--no-browser", ...flags, ...args);
+    assert.equal(result.status, 0, result.stderr);
+    const params = flags.length ? state().lastThreadResumeParams : state().lastThreadStartParams;
+    assert.equal(Object.hasOwn(params.config ?? {}, "mcp_servers.playwright"), false);
+    assert.ok(!params.developerInstructions?.includes(EXPECTED_BROWSER_INSTRUCTIONS));
+  }
+
+  assert.equal(cli("task", "--resume-id", threadId, "follow up").status, 0);
+  assertBrowserThreadParams(state().lastThreadResumeParams, command);
+
+  const rejected = cli("task", "--in-app", "--no-browser", "check this");
+  assert.equal(rejected.status, 1);
+  assert.match(rejected.stderr, /--no-browser/);
+});
+
 for (const configured of [false, true]) {
   test(`browser MCP is omitted ${configured ? "with a 0644 token file" : "without settings"}`, () => {
     const repo = makeTempDir();

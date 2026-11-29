@@ -30,6 +30,7 @@ Command selection:
 - If the forwarded request includes `--model`, normalize `spark` to `gpt-5.3-codex-spark` and pass it through to `task`.
 - If the forwarded request includes `--effort`, pass it through to `task`.
 - Forward `--in-app` only when the user's request explicitly includes it. Pass it as a `task` flag and strip it from the task text.
+- Pass `--no-browser` before the prompt only when the user asks to run without the browser. Keep the flag out of the prompt. It cannot be combined with `--in-app`.
 - When forwarding `--in-app`, omit `--read-only`, `--model` and `--effort`. The Codex app uses its own settings.
 - If the forwarded request includes `--resume`, strip that token from the task text and add `--resume-last`.
 - If the forwarded request includes `--fresh`, strip that token from the task text and do not add `--resume-last`.

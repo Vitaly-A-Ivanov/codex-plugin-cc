@@ -84,9 +84,9 @@ function printUsage() {
       "Usage:",
       "  node scripts/codex-companion.mjs setup [--enable-review-gate|--disable-review-gate] [--stop-stale] [--json]",
       "  node scripts/codex-companion.mjs setup [--browser-command <path> --browser-token-file <path> | --disable-browser]",
-      "  node scripts/codex-companion.mjs review [--wait|--background] [--base <ref>] [--scope <auto|working-tree|branch>]",
-      "  node scripts/codex-companion.mjs adversarial-review [--wait|--background] [--base <ref>] [--scope <auto|working-tree|branch>] [focus text]",
-      "  node scripts/codex-companion.mjs task [--background] [--read-only] [--in-app|--resume-last|--resume|--resume-id <thread-id>|--fresh] [--model <model|spark>] [--effort <level>] [prompt]",
+      "  node scripts/codex-companion.mjs review [--wait|--background] [--no-browser] [--base <ref>] [--scope <auto|working-tree|branch>]",
+      "  node scripts/codex-companion.mjs adversarial-review [--wait|--background] [--no-browser] [--base <ref>] [--scope <auto|working-tree|branch>] [focus text]",
+      "  node scripts/codex-companion.mjs task [--background] [--read-only] [--no-browser] [--in-app|--resume-last|--resume|--resume-id <thread-id>|--fresh] [--model <model|spark>] [--effort <level>] [prompt]",
       "  node scripts/codex-companion.mjs transfer [--source <claude-jsonl>] [--json]",
       "  node scripts/codex-companion.mjs status [job-id] [--all] [--json]",
       "  node scripts/codex-companion.mjs result [job-id] [--json]",
@@ -405,6 +405,7 @@ async function executeReviewRun(request) {
     const result = await runAppServerReview(request.cwd, {
       target: reviewTarget,
       model: request.model,
+      noBrowser: request.noBrowser,
       jobId: request.jobId,
       onProgress: request.onProgress
     });
@@ -449,6 +450,7 @@ async function executeReviewRun(request) {
   const result = await runAppServerTurn(context.repoRoot, {
     prompt,
     model: request.model,
+    noBrowser: request.noBrowser,
     sandbox: "read-only",
     approvalPolicy: "never",
     outputSchema: readOutputSchema(REVIEW_SCHEMA),
@@ -540,6 +542,7 @@ async function executeTaskRun(request) {
     prompt: request.prompt,
     defaultPrompt: resumeThreadId ? DEFAULT_CONTINUE_PROMPT : "",
     model: request.model,
+    noBrowser: request.noBrowser,
     effort: request.effort,
     sandbox: request.readOnly ? "read-only" : null,
     jobId: request.jobId,
@@ -653,7 +656,7 @@ function buildTaskJob(workspaceRoot, taskMetadata, readOnly, inApp = false) {
   });
 }
 
-function buildTaskRequest({ cwd, model, effort, prompt, readOnly, resumeLast, resumeThreadId, jobId, inApp }) {
+function buildTaskRequest({ cwd, model, effort, prompt, readOnly, resumeLast, resumeThreadId, jobId, inApp, noBrowser }) {
   return {
     cwd,
     model,
@@ -663,6 +666,7 @@ function buildTaskRequest({ cwd, model, effort, prompt, readOnly, resumeLast, re
     resumeLast,
     resumeThreadId,
     jobId,
+    noBrowser,
     ...(inApp ? { inApp } : {})
   };
 }
@@ -766,7 +770,7 @@ function enqueueBackgroundTask(cwd, job, request) {
 async function handleReviewCommand(argv, config) {
   const { options, positionals } = parseCommandInput(argv, {
     valueOptions: ["base", "scope", "model", "cwd"],
-    booleanOptions: ["json", "background", "wait"],
+    booleanOptions: ["json", "background", "wait", "no-browser"],
     stopAtFirstPositional: config.reviewName === "Adversarial Review",
     aliasMap: {
       m: "model"
@@ -800,6 +804,7 @@ async function handleReviewCommand(argv, config) {
         scope: options.scope,
         model: options.model,
         focusText,
+        noBrowser: options["no-browser"],
         reviewName: config.reviewName,
         jobId: job.id,
         onProgress: progress
@@ -819,7 +824,7 @@ async function handleTask(argv) {
   const { options, positionals } = parseCommandInput(argv, {
     valueOptions: ["model", "effort", "cwd", "prompt-file", "resume-id"],
     stopAtFirstPositional: true,
-    booleanOptions: ["json", "read-only", "write", "resume-last", "resume", "fresh", "background", "in-app"],
+    booleanOptions: ["json", "read-only", "write", "resume-last", "resume", "fresh", "background", "in-app", "no-browser"],
     aliasMap: {
       m: "model"
     }
@@ -837,6 +842,10 @@ async function handleTask(argv) {
   }
 
   const inApp = Boolean(options["in-app"]);
+  const noBrowser = Boolean(options["no-browser"]);
+  if (inApp && noBrowser) {
+    throw new Error("--no-browser cannot be combined with --in-app. The Codex app uses its own browser settings.");
+  }
   if (inApp && ["read-only", "model", "effort"].some((flag) => Object.hasOwn(options, flag))) {
     throw new Error("--in-app runs in the Codex app with the app's own permissions, model and effort. Remove --read-only, --model and --effort, or run without --in-app.");
   }
@@ -877,6 +886,7 @@ async function handleTask(argv) {
       effort,
       prompt,
       readOnly,
+      noBrowser,
       resumeLast,
       resumeThreadId,
       jobId: job.id,
@@ -897,6 +907,7 @@ async function handleTask(argv) {
         effort,
         prompt,
         readOnly,
+        noBrowser,
         resumeLast,
         resumeThreadId,
         jobId: job.id,
