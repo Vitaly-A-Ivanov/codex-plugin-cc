@@ -1,7 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { terminateProcessTree } from "../plugins/codex/scripts/lib/process.mjs";
+import { binaryAvailable, runCommand, runCommandChecked, terminateProcessTree } from "../plugins/codex/scripts/lib/process.mjs";
+
+test("signal-terminated commands fail and name the signal", () => {
+  const args = ["-e", "process.kill(process.pid, 'SIGTERM')"];
+  const options = { shell: false };
+  const result = runCommand(process.execPath, args, options);
+
+  assert.notEqual(result.status, 0);
+  assert.equal(result.signal, "SIGTERM");
+  assert.throws(() => runCommandChecked(process.execPath, args, options), /signal=SIGTERM/);
+  assert.deepEqual(binaryAvailable(process.execPath, args, options), {
+    available: false,
+    detail: "signal=SIGTERM"
+  });
+});
 
 test("terminateProcessTree uses taskkill on Windows", () => {
   let captured = null;
