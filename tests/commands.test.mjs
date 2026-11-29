@@ -104,7 +104,6 @@ test("rescue command absorbs continue semantics", () => {
   assert.match(rescue, /--background\|--wait/);
   assert.match(rescue, /--resume\|--fresh/);
   assert.match(rescue, /--model <model\|spark>/);
-  assert.match(rescue, /--effort <none\|minimal\|low\|medium\|high\|xhigh>/);
   assert.match(rescue, /task-resume-candidate --json/);
   assert.match(rescue, /AskUserQuestion/);
   assert.match(rescue, /Continue current Codex thread/);
@@ -150,7 +149,6 @@ test("rescue command absorbs continue semantics", () => {
   assert.match(runtimeSkill, /Map `spark` to `--model gpt-5\.3-codex-spark`/i);
   assert.match(runtimeSkill, /If the forwarded request includes `--background` or `--wait`, treat that as Claude-side execution control only/i);
   assert.match(runtimeSkill, /Strip it before calling `task`/i);
-  assert.match(runtimeSkill, /`--effort`: accepted values are `none`, `minimal`, `low`, `medium`, `high`, `xhigh`/i);
   assert.match(runtimeSkill, /Do not inspect the repository, read files, grep, monitor progress, poll status, fetch results, cancel jobs, summarize output, or do any follow-up work of your own/i);
   assert.match(runtimeSkill, /If the Bash call fails or Codex cannot be invoked, return nothing/i);
   assert.match(readme, /`codex:codex-rescue` subagent/i);
@@ -168,6 +166,38 @@ test("rescue command absorbs continue semantics", () => {
   assert.match(readme, /### `\/codex:status`/);
   assert.match(readme, /### `\/codex:result`/);
   assert.match(readme, /### `\/codex:cancel`/);
+});
+
+test("rescue forwards the named folder or uses the current folder", () => {
+  for (const file of ["agents/codex-rescue.md", "skills/codex-cli-runtime/SKILL.md"]) {
+    assert.match(read(file), /Pass `--cwd <folder>` when the request names a folder or worktree\. Otherwise pass the current folder/i, file);
+  }
+});
+
+test("rescue passes --read-only for diagnosis, research or review-only requests", () => {
+  for (const file of ["agents/codex-rescue.md", "skills/codex-cli-runtime/SKILL.md"]) {
+    const source = read(file);
+    assert.match(source, /Add `--read-only` for diagnosis, research or review-only requests/i, file);
+    assert.doesNotMatch(source, /--write|default to (?:a )?write-capable/i, file);
+  }
+});
+
+test("rescue documents the current effort levels", () => {
+  const command = read("commands/rescue.md");
+  assert.match(command, /--effort <low\|medium\|high\|xhigh\|max\|ultra>/);
+  assert.doesNotMatch(command, /--effort <[^>]*\b(?:none|minimal)\b/);
+
+  for (const file of ["agents/codex-rescue.md", "skills/codex-cli-runtime/SKILL.md"]) {
+    const source = read(file);
+    assert.match(source, /low, medium, high, xhigh, max, ultra/, file);
+    assert.doesNotMatch(source, /\bnone\b\W+\bminimal\b/i, file);
+  }
+});
+
+test("rescue forwards --in-app only when the user includes it", () => {
+  for (const file of ["commands/rescue.md", "agents/codex-rescue.md", "skills/codex-cli-runtime/SKILL.md"]) {
+    assert.match(read(file), /Forward `--in-app` only when the user's request explicitly includes it/i, file);
+  }
 });
 
 test("transfer, result, and cancel commands are exposed as deterministic runtime entrypoints", () => {
