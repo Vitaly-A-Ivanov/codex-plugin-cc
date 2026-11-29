@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { isRunningBrokerJob } from "./broker-activity.mjs";
 import { createBrokerEndpoint, parseBrokerEndpoint } from "./broker-endpoint.mjs";
 import { codexChildEnv, resolveCodexBinary } from "./codex-binary.mjs";
+import { terminateProcessTree } from "./process.mjs";
 import { listJobs, resolveStateDir } from "./state.mjs";
 
 export const PID_FILE_ENV = "CODEX_COMPANION_APP_SERVER_PID_FILE";
@@ -36,8 +37,8 @@ export async function waitForBrokerEndpoint(endpoint, timeoutMs = 2000) {
       const socket = connectToEndpoint(endpoint);
       socket.on("connect", () => {
         socket.end();
-        resolve(true);
       });
+      socket.on("close", (hadError) => resolve(!hadError));
       socket.on("error", () => resolve(false));
     });
     if (ready) {
@@ -49,19 +50,38 @@ export async function waitForBrokerEndpoint(endpoint, timeoutMs = 2000) {
 }
 
 export async function sendBrokerShutdown(endpoint) {
-  await new Promise((resolve) => {
-    const socket = connectToEndpoint(endpoint);
+  let socket;
+  try {
+    socket = connectToEndpoint(endpoint);
+  } catch {
+    return false;
+  }
+
+  return new Promise((resolve) => {
+    let buffer = "";
+    const finish = (accepted) => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(accepted);
+    };
+    const timer = setTimeout(() => finish(false), 1000);
     socket.setEncoding("utf8");
     socket.on("connect", () => {
       socket.write(`${JSON.stringify({ id: 1, method: "broker/shutdown", params: {} })}\n`);
     });
-    socket.on("data", () => {
-      socket.end();
-      resolve();
+    socket.on("data", (chunk) => {
+      buffer += chunk;
+      const newline = buffer.indexOf("\n");
+      if (newline === -1) return;
+      try {
+        const response = JSON.parse(buffer.slice(0, newline));
+        finish(response?.id === 1 && !response.error && Object.hasOwn(response, "result"));
+      } catch {
+        finish(false);
+      }
     });
-    socket.on("error", resolve);
-    socket.on("close", resolve);
-    socket.setTimeout(2000, () => socket.destroy());
+    socket.on("error", () => finish(false));
+    socket.on("close", () => finish(false));
   });
 }
 
@@ -133,7 +153,7 @@ export async function ensureBrokerSession(cwd, options = {}) {
     }
 
     // Use the broker's private endpoint so a stale PID cannot stop an unrelated process.
-    await sendBrokerShutdown(existing.endpoint);
+    if (!(await sendBrokerShutdown(existing.endpoint))) return existing;
     const deadline = Date.now() + 2000;
     while (await isBrokerEndpointReady(existing.endpoint)) {
       if (Date.now() >= deadline) return null;
@@ -171,14 +191,15 @@ export async function ensureBrokerSession(cwd, options = {}) {
 
   const ready = await waitForBrokerEndpoint(endpoint, options.timeoutMs ?? 2000);
   if (!ready) {
-    teardownBrokerSession({
-      endpoint,
-      pidFile,
-      logFile,
-      sessionDir,
-      pid: child.pid ?? null,
-      killProcess: options.killProcess ?? null
-    });
+    // Only signal the child spawned by this call, never a persisted PID.
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      try {
+        (options.killProcess ?? terminateProcessTree)(child.pid);
+      } catch {
+        // The child may already have exited.
+      }
+    }
+    teardownBrokerSession({ endpoint, pidFile, logFile, sessionDir });
     return null;
   }
 
@@ -195,15 +216,7 @@ export async function ensureBrokerSession(cwd, options = {}) {
   return session;
 }
 
-export function teardownBrokerSession({ endpoint = null, pidFile, logFile, sessionDir = null, pid = null, killProcess = null }) {
-  if (Number.isFinite(pid) && killProcess) {
-    try {
-      killProcess(pid);
-    } catch {
-      // Ignore missing or already-exited broker processes.
-    }
-  }
-
+export function teardownBrokerSession({ endpoint = null, pidFile, logFile, sessionDir = null }) {
   if (pidFile) fs.rmSync(pidFile, { force: true });
   if (logFile) fs.rmSync(logFile, { force: true });
 

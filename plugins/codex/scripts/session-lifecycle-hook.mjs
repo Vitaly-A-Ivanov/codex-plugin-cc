@@ -13,11 +13,12 @@ import {
   sendBrokerShutdown,
   teardownBrokerSession
 } from "./lib/broker-lifecycle.mjs";
-import { resolveStateFile, updateState } from "./lib/state.mjs";
+import { isRunningBrokerJob } from "./lib/broker-activity.mjs";
+import { listJobs, resolveStateFile, updateState } from "./lib/state.mjs";
 import { TRANSCRIPT_PATH_ENV } from "./lib/claude-session-transfer.mjs";
 import { resolveWorkspaceRoot } from "./lib/workspace.mjs";
 
-export const SESSION_ID_ENV = "CODEX_COMPANION_SESSION_ID";
+import { isBackgroundJob, SESSION_ID_ENV } from "./lib/tracked-jobs.mjs";
 const PLUGIN_DATA_ENV = "CLAUDE_PLUGIN_DATA";
 
 function readHookInput() {
@@ -82,7 +83,7 @@ function cleanupSessionJobs(cwd, sessionId) {
 
   updateState(workspaceRoot, (state) => {
     for (const job of state.jobs) {
-      if (job.sessionId !== sessionId || (job.status !== "queued" && job.status !== "running")) {
+      if (job.sessionId !== sessionId || isBackgroundJob(job) || (job.status !== "queued" && job.status !== "running")) {
         continue;
       }
       try {
@@ -92,7 +93,7 @@ function cleanupSessionJobs(cwd, sessionId) {
       }
     }
     // Keep the records needed to merge or discard worktrees in later sessions.
-    state.jobs = state.jobs.filter((job) => job.sessionId !== sessionId || job.worktree);
+    state.jobs = state.jobs.filter((job) => job.sessionId !== sessionId || isBackgroundJob(job) || job.worktree);
   });
 }
 
@@ -115,26 +116,16 @@ async function handleSessionEnd(input) {
           logFile: process.env[LOG_FILE_ENV] ?? null
         }
       : null);
-  const brokerEndpoint = brokerSession?.endpoint ?? null;
-  const pidFile = brokerSession?.pidFile ?? null;
-  const logFile = brokerSession?.logFile ?? null;
-  const sessionDir = brokerSession?.sessionDir ?? null;
-  const pid = brokerSession?.pid ?? null;
-
-  if (brokerEndpoint) {
-    await sendBrokerShutdown(brokerEndpoint);
-  }
-
   cleanupSessionJobs(cwd, input.session_id || process.env[SESSION_ID_ENV]);
-  teardownBrokerSession({
-    endpoint: brokerEndpoint,
-    pidFile,
-    logFile,
-    sessionDir,
-    pid,
-    killProcess: terminateProcessTree
-  });
-  clearBrokerSession(cwd);
+  // A surviving worker may still be preparing to connect to the broker.
+  if (!brokerSession?.endpoint || listJobs(cwd).some((job) =>
+    isRunningBrokerJob(job) || (job.status === "queued" && isBackgroundJob(job) && !job.request.inApp)
+  )) return;
+
+  if (await sendBrokerShutdown(brokerSession.endpoint)) {
+    if (loadBrokerSession(cwd)?.endpoint === brokerSession.endpoint) clearBrokerSession(cwd);
+    teardownBrokerSession(brokerSession);
+  }
 }
 
 async function main() {

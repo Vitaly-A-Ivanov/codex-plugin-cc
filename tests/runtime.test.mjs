@@ -2397,6 +2397,67 @@ test("cancel sends turn interrupt to the shared app-server before killing a brok
   assert.equal(cleanup.status, 0, cleanup.stderr);
 });
 
+function endSession(cwd, env, sessionId) {
+  const result = run(process.execPath, [SESSION_HOOK, "SessionEnd"], {
+    cwd, env, input: JSON.stringify({ cwd, session_id: sessionId }), timeout: 3000
+  });
+  assert.equal(result.status, 0, result.stderr);
+}
+
+for (const endingSession of ["worker-session", "other-session"]) {
+  test(`ending ${endingSession} preserves a running background job and its result`, async () => {
+    const repo = makeTempDir();
+    const binDir = makeTempDir();
+    installFakeCodex(binDir, "interruptible-slow-task");
+    const viewerEnv = { ...buildEnv(binDir), CODEX_COMPANION_SESSION_ID: "viewer-session" };
+    const workerEnv = { ...viewerEnv, CODEX_COMPANION_SESSION_ID: "worker-session" };
+    const cli = (env, ...args) => {
+      const result = run(process.execPath, [SCRIPT, args[0], "--json", ...args.slice(1)], { cwd: repo, env });
+      assert.equal(result.status, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+
+    const { jobId } = cli(workerEnv, "task", "--background", "finish after SessionEnd");
+    try {
+      await waitFor(() => listJobs(repo).find((job) => job.id === jobId && job.turnId));
+      const broker = loadBrokerSession(repo);
+      assert.ok(broker);
+      endSession(repo, viewerEnv, endingSession);
+      assert.deepEqual(loadBrokerSession(repo), broker);
+      assert.ok(cli(viewerEnv, "status").running.some((job) => job.id === jobId));
+      await waitFor(() => listJobs(repo).find((job) => job.id === jobId && job.status === "completed"), {
+        timeoutMs: 7000
+      });
+      const result = run(process.execPath, [SCRIPT, "result"], { cwd: repo, env: viewerEnv });
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /Handled the requested task/);
+    } finally {
+      await waitFor(() => !listJobs(repo).some((job) => job.id === jobId && job.status === "running"), {
+        timeoutMs: 7000
+      });
+    }
+  });
+}
+
+test("session end never signals an unrelated process whose PID is in broker.json", async (t) => {
+  const repo = makeTempDir();
+  const binDir = makeTempDir();
+  installFakeCodex(binDir);
+  const env = buildEnv(binDir);
+  const broker = await ensureBrokerSession(repo, { env });
+  assert.ok(broker);
+  const sleeper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true });
+  const exited = once(sleeper, "exit");
+  t.after(async () => { sleeper.kill(); await exited; });
+  saveBrokerSession(repo, { ...broker, pid: sleeper.pid });
+  endSession(repo, env, "ending");
+  await delay(100);
+  assert.equal(sleeper.signalCode, null);
+  assert.doesNotThrow(() => process.kill(sleeper.pid, 0));
+  assert.equal(loadBrokerSession(repo), null);
+  assert.equal(fs.existsSync(broker.pidFile), false);
+});
+
 test("session end fully cleans up jobs for the ending session", async (t) => {
   const repo = makeTempDir();
   initGitRepo(repo);
@@ -2716,7 +2777,7 @@ test("stop hook runs the actual task when auth status looks stale", () => {
   assert.match(payload.reason, /Missing empty-state guard/i);
 });
 
-async function startIdleTestBroker(t, behavior) {
+async function startIdleTestBroker(t, behavior, idleMs = "300") {
   const cwd = makeScratchDir("cxc-idle-");
   const endpoint = createBrokerEndpoint(cwd);
   const pidFile = path.join(cwd, "broker.pid");
@@ -2727,7 +2788,7 @@ async function startIdleTestBroker(t, behavior) {
     endpoint,
     pidFile,
     logFile: path.join(cwd, "broker.log"),
-    env: { ...buildEnv(cwd), CODEX_COMPANION_BROKER_IDLE_MS: "300" }
+    env: { ...buildEnv(cwd), CODEX_COMPANION_BROKER_IDLE_MS: idleMs }
   });
   child.ref();
   const exited = once(child, "exit");
@@ -2788,6 +2849,22 @@ test("a broker keeps a streaming turn alive after its client disconnects", async
   await delay(600);
   assert.equal(child.exitCode, null);
   await waitFor(() => child.exitCode !== null, { timeoutMs: 2000 });
+  assert.equal(child.exitCode, 0);
+});
+
+test("broker shutdown refuses another client or an active stream and accepts when idle", async (t) => {
+  const { child, cwd, endpoint } = await startIdleTestBroker(t, "broker-idle-slow-task", "30000");
+  const client = await CodexAppServerClient.connect(cwd, { brokerEndpoint: endpoint });
+  try {
+    assert.equal(await sendBrokerShutdown(endpoint), false);
+    const { thread } = await client.request("thread/start", { cwd });
+    await client.request("turn/start", { threadId: thread.id, input: [{ type: "text", text: "look" }] });
+  } finally {
+    await client.close();
+  }
+  assert.equal(await sendBrokerShutdown(endpoint), false);
+  await waitFor(() => sendBrokerShutdown(endpoint));
+  await waitFor(() => child.exitCode !== null);
   assert.equal(child.exitCode, 0);
 });
 

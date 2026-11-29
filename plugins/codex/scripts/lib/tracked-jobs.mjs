@@ -5,6 +5,11 @@ import { readJobFile, resolveJobFile, resolveJobLogFile, upsertJob, writeJobFile
 
 export const SESSION_ID_ENV = "CODEX_COMPANION_SESSION_ID";
 
+export function isBackgroundJob(job) {
+  // Detached workers store their request in both the job index and the job file.
+  return Boolean(job.request && typeof job.request === "object");
+}
+
 export function nowIso() {
   return new Date().toISOString();
 }
