@@ -65,6 +65,16 @@ function buildTurn(id, status = "inProgress", error = null) {
   return { id, status, items: [], error };
 }
 
+function buildThreadSelection(params) {
+  if (BEHAVIOR === "missing-selection") {
+    return {};
+  }
+  if (BEHAVIOR === "reported-selection") {
+    return { model: "gpt-6.2-sol", reasoningEffort: "high" };
+  }
+  return { model: params.model || "gpt-5.4", reasoningEffort: null };
+}
+
 function buildAccountReadResult() {
   switch (BEHAVIOR) {
     case "logged-out":
@@ -328,7 +338,7 @@ rl.on("line", (line) => {
         const sandbox = ["loaded-sandbox", "sticky-sandbox"].includes(BEHAVIOR)
           ? { type: "workspaceWrite" }
           : { type: "readOnly", access: { type: "fullAccess" }, networkAccess: false };
-        send({ id: message.id, result: { thread: buildThread(thread), model: message.params.model || "gpt-5.4", modelProvider: "openai", serviceTier: null, cwd: thread.cwd, approvalPolicy: "never", sandbox, reasoningEffort: null } });
+        send({ id: message.id, result: { thread: buildThread(thread), ...buildThreadSelection(message.params), modelProvider: "openai", serviceTier: null, cwd: thread.cwd, approvalPolicy: "never", sandbox } });
         send({ method: "thread/started", params: { thread: { id: thread.id } } });
         break;
       }
@@ -372,7 +382,7 @@ rl.on("line", (line) => {
         };
         state.lastResumedSandbox = sandbox.sandbox?.type ?? null;
         saveState(state);
-        send({ id: message.id, result: { thread: buildThread(thread), model: message.params.model || "gpt-5.4", modelProvider: "openai", serviceTier: null, cwd: thread.cwd, approvalPolicy: "never", ...sandbox, reasoningEffort: null } });
+        send({ id: message.id, result: { thread: buildThread(thread), ...buildThreadSelection(message.params), modelProvider: "openai", serviceTier: null, cwd: thread.cwd, approvalPolicy: "never", ...sandbox } });
         break;
       }
 
@@ -488,7 +498,11 @@ rl.on("line", (line) => {
 	        if (BEHAVIOR === "with-subagent-same-chunk") {
           heldOutput = JSON.stringify({ id: message.id, result: { turn: buildTurn(turnId) } }) + "\\n";
         } else {
-          send({ id: message.id, result: { turn: buildTurn(turnId) } });
+          const turn = buildTurn(turnId);
+          if (BEHAVIOR === "reported-turn-selection") {
+            Object.assign(turn, { model: "gpt-6.2-sol", reasoningEffort: "high" });
+          }
+          send({ id: message.id, result: { turn } });
         }
 
         let payload = message.params.outputSchema && message.params.outputSchema.properties && message.params.outputSchema.properties.verdict

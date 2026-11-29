@@ -121,8 +121,24 @@ function appendActiveJobsTable(lines, jobs) {
   }
 }
 
+function modelSelectionLine({ resolvedModel, resolvedEffort } = {}) {
+  if (resolvedModel) {
+    return resolvedEffort ? `Model: ${resolvedModel} (effort ${resolvedEffort})` : `Model: ${resolvedModel}`;
+  }
+  return resolvedEffort ? `Effort: ${resolvedEffort}` : "";
+}
+
+export function renderWithModelSelection(output, selection) {
+  const line = modelSelectionLine(selection);
+  return line ? `${line}\n${output}` : output;
+}
+
 function pushJobDetails(lines, job, options = {}) {
   lines.push(`- ${formatJobLine(job)}`);
+  const selection = modelSelectionLine(job);
+  if (selection) {
+    lines.push(`  ${selection}`);
+  }
   if (job.summary) {
     lines.push(`  Summary: ${job.summary}`);
   }
@@ -429,14 +445,16 @@ export function renderStoredJobResult(job, storedJob) {
   if (isTask && storedJob?.result?.appChat) {
     return renderTaskResult(storedJob.result, { threadId, appChat: storedJob.result.appChat });
   }
+  const selection = { ...job, ...storedJob };
   const rawOutput =
-    (isStructuredReviewStoredResult(storedJob) && storedJob?.rendered) ||
     (typeof storedJob?.result?.rawOutput === "string" && storedJob.result.rawOutput) ||
-    (typeof storedJob?.result?.codex?.stdout === "string" && storedJob.result.codex.stdout) ||
-    storedJob?.rendered ||
-    "";
-  if (rawOutput) {
-    const output = rawOutput.endsWith("\n") ? rawOutput : `${rawOutput}\n`;
+    (typeof storedJob?.result?.codex?.stdout === "string" && storedJob.result.codex.stdout);
+  const resultText =
+    (isStructuredReviewStoredResult(storedJob) && storedJob?.rendered) ||
+    (rawOutput && renderWithModelSelection(rawOutput, selection)) ||
+    storedJob?.rendered;
+  if (resultText) {
+    const output = resultText.endsWith("\n") ? resultText : `${resultText}\n`;
     if (isTask) {
       return appendTaskChat(output, threadId);
     }
@@ -452,6 +470,10 @@ export function renderStoredJobResult(job, storedJob) {
     `Job: ${job.id}`,
     `Status: ${job.status}`
   ];
+  const selectionLine = modelSelectionLine(selection);
+  if (selectionLine) {
+    lines.push(selectionLine);
+  }
 
   if (threadId && !isTask) {
     lines.push(`Codex session ID: ${threadId}`);

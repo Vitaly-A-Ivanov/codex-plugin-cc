@@ -6,7 +6,8 @@
  * @typedef {import("./app-server-protocol").ThreadStartParams} ThreadStartParams
  * @typedef {import("./app-server-protocol").Turn} Turn
  * @typedef {import("./app-server-protocol").UserInput} UserInput
- * @typedef {((update: string | { message: string, phase: string | null, threadId?: string | null, turnId?: string | null, stderrMessage?: string | null, logTitle?: string | null, logBody?: string | null }) => void)} ProgressReporter
+ * @typedef {{ resolvedModel?: string, resolvedEffort?: string }} ModelSelection
+ * @typedef {((update: string | { message: string, phase: string | null, threadId?: string | null, turnId?: string | null, selection?: ModelSelection, stderrMessage?: string | null, logTitle?: string | null, logBody?: string | null }) => void)} ProgressReporter
  * @typedef {{
  *   threadId: string,
  *   rootThreadId: string,
@@ -19,6 +20,7 @@
  *   resolveCompletion: (state: TurnCaptureState) => void,
  *   rejectCompletion: (error: unknown) => void,
  *   finalTurn: Turn | null,
+ *   selection: ModelSelection,
  *   completed: boolean,
  *   finalAnswerSeen: boolean,
  *   pendingCollaborations: Set<string>,
@@ -305,6 +307,20 @@ function describeCompletedItem(state, item) {
   }
 }
 
+/** @returns {ModelSelection} */
+function readModelSelection(reported) {
+  const selection = {};
+  const model = reported?.model;
+  const effort = reported?.reasoningEffort ?? reported?.effort;
+  if (typeof model === "string" && model.trim()) {
+    selection.resolvedModel = model.trim();
+  }
+  if (typeof effort === "string" && effort.trim()) {
+    selection.resolvedEffort = effort.trim();
+  }
+  return selection;
+}
+
 /** @returns {TurnCaptureState} */
 function createTurnCaptureState(threadId, options = {}) {
   let resolveCompletion;
@@ -326,6 +342,7 @@ function createTurnCaptureState(threadId, options = {}) {
     resolveCompletion,
     rejectCompletion,
     finalTurn: null,
+    selection: { ...options.selection },
     completed: false,
     finalAnswerSeen: false,
     pendingCollaborations: new Set(),
@@ -359,6 +376,7 @@ function completeTurn(state, turn = null, options = {}) {
 
   if (turn) {
     state.finalTurn = turn;
+    Object.assign(state.selection, readModelSelection(turn));
     if (!state.turnId) {
       state.turnId = turn.id;
     }
@@ -509,24 +527,29 @@ function applyTurnNotification(state, message) {
         threadName: message.params.threadName ?? null
       });
       break;
-    case "turn/started":
+    case "turn/started": {
+      const isMainTurn = message.params.threadId === state.threadId;
       registerThread(state, message.params.threadId);
       state.threadTurnIds.set(message.params.threadId, message.params.turn.id);
-      if ((message.params.threadId ?? null) !== state.threadId) {
+      if (isMainTurn) {
+        Object.assign(state.selection, readModelSelection(message.params.turn));
+      } else {
         state.activeSubagentTurns.add(message.params.threadId);
       }
       emitProgress(
         state.onProgress,
         `Turn started (${message.params.turn.id}).`,
         "starting",
-        (message.params.threadId ?? null) === state.threadId
+        isMainTurn
           ? {
               threadId: message.params.threadId ?? null,
-              turnId: message.params.turn.id ?? null
+              turnId: message.params.turn.id ?? null,
+              selection: state.selection
             }
           : {}
       );
       break;
+    }
     case "item/started":
       recordItem(state, message.params.item, "started", message.params.threadId ?? null);
       {
@@ -591,6 +614,7 @@ async function captureTurn(client, threadId, startRequest, options = {}) {
   try {
     const response = await startRequest();
     options.onResponse?.(response, state);
+    Object.assign(state.selection, readModelSelection(response), readModelSelection(response.turn));
     state.turnId = response.turn?.id ?? null;
     if (state.turnId) {
       state.threadTurnIds.set(state.threadId, state.turnId);
@@ -1076,8 +1100,10 @@ export async function runAppServerReview(cwd, options = {}) {
       threadName: options.threadName
     });
     const sourceThreadId = thread.thread.id;
+    const selection = readModelSelection(thread);
     emitProgress(onProgress, `Thread ready (${sourceThreadId}).`, "starting", {
-      threadId: sourceThreadId
+      threadId: sourceThreadId,
+      selection
     });
     const delivery = options.delivery ?? "inline";
 
@@ -1092,6 +1118,7 @@ export async function runAppServerReview(cwd, options = {}) {
         }),
       {
         onProgress,
+        selection,
         onResponse(response, state) {
           if (response.reviewThreadId) {
             state.threadIds.add(response.reviewThreadId);
@@ -1107,6 +1134,7 @@ export async function runAppServerReview(cwd, options = {}) {
       status: buildResultStatus(turnState),
       threadId: turnState.threadId,
       sourceThreadId,
+      selection: turnState.selection,
       turnId: turnState.turnId,
       reviewText: turnState.reviewText,
       reasoningSummary: turnState.reasoningSummary,
@@ -1161,21 +1189,20 @@ export async function runAppServerTurn(cwd, options = {}) {
   }
 
   return withChatAppServer(cwd, options, async (client, browserOptions, onProgress) => {
-    let threadId;
+    let thread;
 
     if (options.resumeThreadId) {
       emitProgress(onProgress, `Resuming thread ${options.resumeThreadId}.`, "starting");
-      const response = await resumeThread(client, options.resumeThreadId, cwd, {
+      thread = await resumeThread(client, options.resumeThreadId, cwd, {
         ...browserOptions,
         model: options.model,
         sandbox: options.sandbox,
         approvalPolicy: options.approvalPolicy,
         ephemeral: false
       });
-      threadId = response.thread.id;
     } else {
       emitProgress(onProgress, "Starting Codex task thread.", "starting");
-      const response = await startThread(client, cwd, {
+      thread = await startThread(client, cwd, {
         ...browserOptions,
         model: options.model,
         sandbox: options.sandbox,
@@ -1183,11 +1210,13 @@ export async function runAppServerTurn(cwd, options = {}) {
         ephemeral: options.persistThread ? false : true,
         threadName: options.persistThread ? options.threadName : options.threadName ?? null
       });
-      threadId = response.thread.id;
     }
 
+    const threadId = thread.thread.id;
+    const selection = readModelSelection(thread);
     emitProgress(onProgress, `Thread ready (${threadId}).`, "starting", {
-      threadId
+      threadId,
+      selection
     });
 
     const prompt = options.prompt?.trim() || options.defaultPrompt || "";
@@ -1206,12 +1235,13 @@ export async function runAppServerTurn(cwd, options = {}) {
           effort: options.effort ?? null,
           outputSchema: options.outputSchema ?? null
         }),
-      { onProgress }
+      { onProgress, selection }
     );
 
     return {
       status: buildResultStatus(turnState),
       threadId,
+      selection: turnState.selection,
       turnId: turnState.turnId,
       finalMessage: turnState.lastAgentMessage,
       reasoningSummary: turnState.reasoningSummary,

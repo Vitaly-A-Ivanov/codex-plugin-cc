@@ -760,7 +760,7 @@ test("task --resume-last resumes the latest persisted task thread", () => {
   const state = JSON.parse(fs.readFileSync(path.join(binDir, "fake-codex-state.json"), "utf8"));
   assert.equal(state.lastThreadResumeParams.sandbox, null);
   assert.equal(state.lastThreadResumeParams.approvalPolicy, null);
-  assert.equal(result.stdout.split("\nCodex session ID:")[0], "Resumed the prior run.\nFollow-up prompt accepted.\n");
+  assert.equal(result.stdout.split("\nCodex session ID:")[0], "Model: gpt-5.4\nResumed the prior run.\nFollow-up prompt accepted.\n");
   assert.match(result.stdout, /^Codex chat: codex:\/\/threads\/thr_1$/m);
 });
 
@@ -1005,7 +1005,7 @@ test("write task output focuses on the Codex result without generic follow-up hi
   });
 
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.split("\nCodex session ID:")[0], "Handled the requested task.\nTask prompt accepted.\n");
+  assert.equal(result.stdout.split("\nCodex session ID:")[0], "Model: gpt-5.4\nHandled the requested task.\nTask prompt accepted.\n");
   assert.match(result.stdout, /^Codex chat: codex:\/\/threads\/thr_1$/m);
 });
 
@@ -1162,7 +1162,7 @@ test("task waits for the main thread to complete before returning the final resu
   });
 
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.split("\nCodex session ID:")[0], "Handled the requested task.\nTask prompt accepted.\n");
+  assert.equal(result.stdout.split("\nCodex session ID:")[0], "Model: gpt-5.4\nHandled the requested task.\nTask prompt accepted.\n");
 });
 
 test("task ignores later subagent messages when choosing the final returned output", () => {
@@ -1180,7 +1180,7 @@ test("task ignores later subagent messages when choosing the final returned outp
   });
 
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.split("\nCodex session ID:")[0], "Handled the requested task.\nTask prompt accepted.\n");
+  assert.equal(result.stdout.split("\nCodex session ID:")[0], "Model: gpt-5.4\nHandled the requested task.\nTask prompt accepted.\n");
 });
 
 test("a broker can go idle after a task finishes without the parent turn/completed event", async (t) => {
@@ -1201,7 +1201,7 @@ test("a broker can go idle after a task finishes without the parent turn/complet
   if (broker) t.after(() => sendBrokerShutdown(broker.endpoint));
   assert.ok(broker);
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.split("\nCodex session ID:")[0], "Handled the requested task.\nTask prompt accepted.\n");
+  assert.equal(result.stdout.split("\nCodex session ID:")[0], "Model: gpt-5.4\nHandled the requested task.\nTask prompt accepted.\n");
   await waitFor(() => !loadBrokerSession(repo), { timeoutMs: 2000 });
 });
 
@@ -1232,7 +1232,7 @@ test("task using the shared broker still completes when Codex spawns subagents",
   });
 
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.split("\nCodex session ID:")[0], "Handled the requested task.\nTask prompt accepted.\n");
+  assert.equal(result.stdout.split("\nCodex session ID:")[0], "Model: gpt-5.4\nHandled the requested task.\nTask prompt accepted.\n");
 });
 
 test("task --background enqueues a detached worker and exposes per-job status", async () => {
@@ -2013,7 +2013,7 @@ test("result for a finished write-capable task returns the raw Codex final respo
   });
 
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /^Handled the requested task\.\nTask prompt accepted\.\n/);
+  assert.match(result.stdout, /^Model: gpt-5\.4\nHandled the requested task\.\nTask prompt accepted\.\n/);
   assert.match(result.stdout, /Codex session ID: thr_[a-z0-9]+/i);
   assert.match(result.stdout, /^Codex chat: codex:\/\/threads\/thr_[a-z0-9]+$/im);
 });

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { buildEnv, installFakeCodex, shutdownTestBroker } from "./fake-codex-fixture.mjs";
 import { clearClaudeSessionEnv, initGitRepo, makeTempDir, run } from "./helpers.mjs";
 
-import { upsertJob } from "../plugins/codex/scripts/lib/state.mjs";
+import { listJobs, upsertJob } from "../plugins/codex/scripts/lib/state.mjs";
 
 const SCRIPT = fileURLToPath(new URL("../plugins/codex/scripts/codex-companion.mjs", import.meta.url));
 
@@ -30,6 +30,13 @@ function setUp(t, behavior) {
     command: (...args) => run(process.execPath, [SCRIPT, ...args], { cwd: repo, env }),
     fakeState: () => fs.existsSync(statePath) ? JSON.parse(fs.readFileSync(statePath, "utf8")) : null
   };
+}
+
+function makeReviewableChange(repo) {
+  fs.writeFileSync(path.join(repo, "example.txt"), "before\n");
+  run("git", ["add", "example.txt"], { cwd: repo });
+  run("git", ["commit", "-m", "initial"], { cwd: repo });
+  fs.writeFileSync(path.join(repo, "example.txt"), "after\n");
 }
 
 test("task preserves flag-shaped prompt text and leaves model and sandbox to Codex", (t) => {
@@ -55,10 +62,7 @@ test("task still applies model and sandbox flags before the prompt", (t) => {
 
 test("adversarial review preserves options mentioned in focus text", (t) => {
   const { repo, command, fakeState } = setUp(t);
-  fs.writeFileSync(path.join(repo, "example.txt"), "before\n");
-  run("git", ["add", "example.txt"], { cwd: repo });
-  run("git", ["commit", "-m", "initial"], { cwd: repo });
-  fs.writeFileSync(path.join(repo, "example.txt"), "after\n");
+  makeReviewableChange(repo);
 
   const focus = "check handling of --model x and --scope staged";
   const result = command("adversarial-review", "--scope", "working-tree", ...focus.split(" "));
@@ -163,3 +167,59 @@ for (const { behavior, flags, resumes, unsubscribes, fails } of [
     assert.equal(state.lastTurnStart.prompt, fails ? "initial task" : "follow-up task");
   });
 }
+
+test("task and exact resume show the server's model and effort in output, status and stored results", (t) => {
+  const { command, fakeState, repo } = setUp(t, "reported-selection");
+  const first = command("task", "--model", "gpt-5.4", "--effort", "medium", "first chat");
+  assert.equal(first.status, 0, first.stderr);
+  const line = /^Model: gpt-6\.2-sol \(effort high\)$/m;
+  assert.match(first.stdout, line);
+  const threadId = fakeState().lastTurnStart.threadId;
+  const resume = command("task", "--resume-id", threadId, "follow up");
+  assert.equal(resume.status, 0, resume.stderr);
+  assert.match(resume.stdout, line);
+
+  for (const job of listJobs(repo)) {
+    assert.equal(job.resolvedModel, "gpt-6.2-sol");
+    assert.equal(job.resolvedEffort, "high");
+    for (const subcommand of ["status", "result"]) {
+      const result = command(subcommand, job.id);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /^ *Model: gpt-6\.2-sol \(effort high\)$/m);
+    }
+  }
+});
+
+test("a turn's server-reported selection takes precedence over the thread's", (t) => {
+  const { command, repo } = setUp(t, "reported-turn-selection");
+  const result = command("task", "first chat");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^Model: gpt-6\.2-sol \(effort high\)$/m);
+  assert.equal(listJobs(repo)[0].resolvedModel, "gpt-6.2-sol");
+});
+
+test("native and adversarial reviews show the server's model and effort", (t) => {
+  const { repo, command } = setUp(t, "reported-selection");
+  makeReviewableChange(repo);
+
+  for (const subcommand of ["review", "adversarial-review"]) {
+    const review = command(subcommand);
+    assert.equal(review.status, 0, review.stderr);
+    const [job] = listJobs(repo);
+    for (const result of [review, command("status", job.id), command("result", job.id)]) {
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout.match(/^ *Model: gpt-6\.2-sol \(effort high\)$/gm)?.length, 1);
+    }
+  }
+});
+
+test("task omits the model line when Codex omits both fields", (t) => {
+  const { command, repo } = setUp(t, "missing-selection");
+  const task = command("task", "--model", "gpt-5.4", "--effort", "medium", "first chat");
+  assert.equal(task.status, 0, task.stderr);
+  const [job] = listJobs(repo);
+  for (const result of [task, command("status", job.id), command("result", job.id)]) {
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stdout, /^ *(?:Model|Effort):/m);
+  }
+});

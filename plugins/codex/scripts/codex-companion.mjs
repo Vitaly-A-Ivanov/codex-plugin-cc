@@ -67,7 +67,8 @@ import {
   renderJobStatusReport,
   renderSetupReport,
   renderStatusReport,
-  renderTaskResult
+  renderTaskResult,
+  renderWithModelSelection
 } from "./lib/render.mjs";
 
 const ROOT_DIR = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -409,6 +410,7 @@ async function executeReviewRun(request) {
     });
     const payload = {
       review: reviewName,
+      ...result.selection,
       target,
       threadId: result.threadId,
       sourceThreadId: result.sourceThreadId,
@@ -430,10 +432,11 @@ async function executeReviewRun(request) {
 
     return {
       exitStatus: result.status,
+      selection: result.selection,
       threadId: result.threadId,
       turnId: result.turnId,
       payload,
-      rendered,
+      rendered: renderWithModelSelection(rendered, result.selection),
       summary: firstMeaningfulLine(result.reviewText, `${reviewName} completed.`),
       jobTitle: `Codex ${reviewName}`,
       jobClass: "review",
@@ -458,6 +461,7 @@ async function executeReviewRun(request) {
   });
   const payload = {
     review: reviewName,
+    ...result.selection,
     target,
     threadId: result.threadId,
     context: {
@@ -479,14 +483,15 @@ async function executeReviewRun(request) {
 
   return {
     exitStatus: result.status,
+    selection: result.selection,
     threadId: result.threadId,
     turnId: result.turnId,
     payload,
-    rendered: renderReviewResult(parsed, {
+    rendered: renderWithModelSelection(renderReviewResult(parsed, {
       reviewLabel: reviewName,
       targetLabel: context.target.label,
       reasoningSummary: result.reasoningSummary
-    }),
+    }), result.selection),
     summary: parsed.parsed?.summary ?? parsed.parseError ?? firstMeaningfulLine(result.finalMessage, `${reviewName} finished.`),
     jobTitle: `Codex ${reviewName}`,
     jobClass: "review",
@@ -555,6 +560,7 @@ async function executeTaskRun(request) {
   );
   const payload = {
     status: result.status,
+    ...result.selection,
     threadId: result.threadId,
     rawOutput,
     touchedFiles: result.touchedFiles,
@@ -563,10 +569,11 @@ async function executeTaskRun(request) {
 
   return {
     exitStatus: result.status,
+    selection: result.selection,
     threadId: result.threadId,
     turnId: result.turnId,
     payload,
-    rendered,
+    rendered: renderWithModelSelection(rendered, result.selection),
     summary: firstMeaningfulLine(rawOutput, firstMeaningfulLine(failureMessage, `${taskMetadata.title} finished.`)),
     jobTitle: taskMetadata.title,
     jobClass: "task"

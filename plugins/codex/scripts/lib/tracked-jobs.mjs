@@ -16,6 +16,7 @@ function normalizeProgressEvent(value) {
       phase: typeof value.phase === "string" && value.phase.trim() ? value.phase.trim() : null,
       threadId: typeof value.threadId === "string" && value.threadId.trim() ? value.threadId.trim() : null,
       turnId: typeof value.turnId === "string" && value.turnId.trim() ? value.turnId.trim() : null,
+      selection: value.selection ?? null,
       stderrMessage: value.stderrMessage == null ? null : String(value.stderrMessage).trim(),
       logTitle: typeof value.logTitle === "string" && value.logTitle.trim() ? value.logTitle.trim() : null,
       logBody: value.logBody == null ? null : String(value.logBody).trimEnd()
@@ -71,6 +72,7 @@ export function createJobProgressUpdater(workspaceRoot, jobId) {
   let lastPhase = null;
   let lastThreadId = null;
   let lastTurnId = null;
+  const lastSelection = {};
 
   return (event) => {
     const normalized = normalizeProgressEvent(event);
@@ -93,6 +95,15 @@ export function createJobProgressUpdater(workspaceRoot, jobId) {
       lastTurnId = normalized.turnId;
       patch.turnId = normalized.turnId;
       changed = true;
+    }
+
+    for (const key of ["resolvedModel", "resolvedEffort"]) {
+      const value = normalized.selection?.[key];
+      if (value && value !== lastSelection[key]) {
+        lastSelection[key] = value;
+        patch[key] = value;
+        changed = true;
+      }
     }
 
     if (!changed) {
@@ -153,6 +164,7 @@ export async function runTrackedJob(job, runner, options = {}) {
 
   try {
     const execution = await runner();
+    const { resolvedModel = null, resolvedEffort = null } = execution.selection ?? {};
     const completionStatus = execution.exitStatus === 0 ? "completed" : "failed";
     const completedAt = nowIso();
     writeJobFile(job.workspaceRoot, job.id, {
@@ -160,6 +172,8 @@ export async function runTrackedJob(job, runner, options = {}) {
       status: completionStatus,
       threadId: execution.threadId ?? null,
       turnId: execution.turnId ?? null,
+      resolvedModel,
+      resolvedEffort,
       pid: null,
       phase: completionStatus === "completed" ? "done" : "failed",
       completedAt,
@@ -171,6 +185,8 @@ export async function runTrackedJob(job, runner, options = {}) {
       status: completionStatus,
       threadId: execution.threadId ?? null,
       turnId: execution.turnId ?? null,
+      resolvedModel,
+      resolvedEffort,
       summary: execution.summary,
       phase: completionStatus === "completed" ? "done" : "failed",
       pid: null,
