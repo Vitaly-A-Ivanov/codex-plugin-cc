@@ -236,4 +236,11 @@ Results (29 Nov 2026):
   message "IN-APP HANDOFF OK" with the `codex://threads/<id>` link, reported the app chat folder and warned
   that it differed from `--cwd`. The app chat record agrees: `danger-full-access`, approval `never`,
   `gpt-6.2-sol` `high`, no tool calls.
-- Not yet run: `codex update`.
+- `codex update` (go-ahead given): **pass for the program choice**. `codex update` moved
+  `~/.local/bin/codex` from 0.170.0 to 0.172.0 (newer than the app's 0.171.0-alpha.13.2). With no setting
+  changed, setup then reported `codex-cli 0.172.0 at ~/.local/bin/codex (local)`, and the next read-only
+  job's chat record shows `cli_version` 0.172.0. No broker was running at the time, so replacing a live
+  broker after an update was not exercised live; that path is covered by the unit tests only.
+
+All spec section 11 live checks have now run. Still open: the "no broker older than its idle time after a
+day of normal use" check, and the one flaky test seen once in five `npm test` runs (not identified).
