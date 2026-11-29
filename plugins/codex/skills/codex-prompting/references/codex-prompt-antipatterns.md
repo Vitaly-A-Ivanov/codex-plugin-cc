@@ -1,6 +1,6 @@
 # Codex Prompt Anti-Patterns
 
-Avoid these when prompting Codex or GPT-5.4.
+Avoid these when prompting Codex.
 
 ## Vague task framing
 
@@ -97,4 +97,65 @@ Better:
 Ground every claim in the provided context or tool outputs.
 If a point is an inference, label it clearly.
 </grounding_rules>
+```
+
+## Shouting and repeating rules
+
+Bad:
+
+```text
+NEVER change unrelated files. IMPORTANT: do NOT touch other files. Remember, ask before changing anything.
+```
+
+Better: state the rule once, in plain words, and keep capitals for true invariants.
+
+```xml
+<action_safety>
+Keep changes tightly scoped to the stated task.
+</action_safety>
+```
+
+## "Be concise" instead of an output shape
+
+Bad:
+
+```text
+Be concise. Keep it short.
+```
+
+Better:
+
+```xml
+<structured_output_contract>
+Return:
+1. what changed
+2. checks run and their results
+3. anything left open
+</structured_output_contract>
+```
+
+## Asking permission for in-scope work
+
+Bad:
+
+```text
+Fix the bug, but ask me before editing any file.
+```
+
+Better: for a fix request, let Codex make in-scope edits and run checks; ask only before external writes, destructive actions, or a change of scope. For a diagnosis-only request, use `--read-only` instead.
+
+## Ending on a plan
+
+Bad:
+
+```text
+Figure out what is wrong and tell me what you would do.
+```
+
+when the user asked for the fix. Better:
+
+```xml
+<completeness_contract>
+Resolve the task fully before stopping. Do not end on a plan when the next step is within the task: take it.
+</completeness_contract>
 ```

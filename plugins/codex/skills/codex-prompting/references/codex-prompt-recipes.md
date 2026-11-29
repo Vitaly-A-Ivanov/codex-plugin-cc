@@ -1,8 +1,8 @@
 # Codex Prompt Recipes
 
-Use these as starting templates for Codex task prompts or other Codex/GPT-5.4 prompt construction.
+Use these as starting templates for Codex task prompts.
 Copy the smallest recipe that fits the task, then trim anything you do not need.
-In `codex:codex-rescue`, run diagnosis and fix-oriented recipes in write mode by default unless the user explicitly asked for read-only behavior.
+In `codex:codex-rescue`, jobs use the permissions from Codex's `config.toml`. Run the Diagnosis, Root-Cause Review and Research recipes with `--read-only`; run Narrow Fix without it.
 
 ## Diagnosis
 
@@ -10,6 +10,7 @@ In `codex:codex-rescue`, run diagnosis and fix-oriented recipes in write mode by
 <task>
 Diagnose why the failing test or command is breaking in this repository.
 Use the available repository context and tools to identify the most likely root cause.
+This is a read-only diagnosis: do not edit files.
 </task>
 
 <compact_output_contract>
@@ -42,6 +43,10 @@ Implement the smallest safe fix for the identified issue in this repository.
 Preserve existing behavior outside the failing path.
 </task>
 
+<success_criteria>
+The failing test or command now passes, the full test suite passes, and the fix is committed locally on the current branch.
+</success_criteria>
+
 <structured_output_contract>
 Return:
 1. summary of the fix
@@ -52,6 +57,7 @@ Return:
 
 <default_follow_through_policy>
 Default to the most reasonable low-risk interpretation and keep going.
+State any assumption you made in the final answer.
 </default_follow_through_policy>
 
 <completeness_contract>
@@ -60,7 +66,8 @@ Do not stop after identifying the issue without applying the fix.
 </completeness_contract>
 
 <verification_loop>
-Before finalizing, verify that the fix matches the task requirements and that the changed code is coherent.
+Before finalizing, run the failing test and then the full test suite. If either fails, fix the cause and rerun.
+If a check cannot run, say so and run the next best check.
 </verification_loop>
 
 <action_safety>
@@ -128,7 +135,7 @@ Prefer primary sources.
 
 ```xml
 <task>
-Diagnose why this existing prompt is underperforming and propose the smallest high-leverage changes to improve it for Codex or GPT-5.4.
+Diagnose why this existing prompt is underperforming and propose the smallest high-leverage changes to improve it for Codex.
 </task>
 
 <structured_output_contract>
@@ -145,6 +152,6 @@ Do not invent failure modes that are not supported by the examples.
 </grounding_rules>
 
 <verification_loop>
-Before finalizing, make sure the revised prompt resolves the cited failure modes without adding contradictory instructions.
+Before finalizing, make sure the revised prompt resolves the cited failure modes without adding contradictory or repeated instructions, and is no longer than it needs to be.
 </verification_loop>
 ```

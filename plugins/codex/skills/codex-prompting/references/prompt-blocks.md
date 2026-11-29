@@ -1,6 +1,6 @@
 # Prompt Blocks
 
-Use these blocks selectively when composing Codex or GPT-5.4 prompts.
+Use these blocks selectively when composing Codex prompts. Include a block only when it changes what Codex does.
 Wrap each block in the XML tag shown in its heading.
 
 ## Core Wrapper
@@ -15,6 +15,16 @@ Describe the concrete job, the relevant repository or failure context, and the e
 </task>
 ```
 
+### `success_criteria`
+
+Use in every task that changes code or must reach a definite end state.
+
+```xml
+<success_criteria>
+List what must be true when you finish and the checks that prove it (for example: the failing test passes, the full test suite passes, the change is committed on the current branch).
+</success_criteria>
+```
+
 ## Output and Format
 
 ### `structured_output_contract`
@@ -24,19 +34,18 @@ Use when the response shape matters.
 ```xml
 <structured_output_contract>
 Return exactly the requested output shape and nothing else.
-Keep the answer compact.
 Put the highest-value findings or decisions first.
 </structured_output_contract>
 ```
 
 ### `compact_output_contract`
 
-Use when you want concise prose instead of a schema.
+Use when you want short prose instead of a schema. Describe the shape; do not just say "be concise".
 
 ```xml
 <compact_output_contract>
-Keep the final answer compact and structured.
-Do not include long scene-setting or repeated recap.
+Lead with the result, then the evidence, then anything left open.
+Skip scene-setting and do not repeat the task back.
 </compact_output_contract>
 ```
 
@@ -49,7 +58,8 @@ Use when Codex should act without asking routine questions.
 ```xml
 <default_follow_through_policy>
 Default to the most reasonable low-risk interpretation and keep going.
-Only stop to ask questions when a missing detail changes correctness, safety, or an irreversible action.
+Make reasonable, reversible assumptions, state them in the final answer, and continue.
+Stop to ask only when a missing detail changes correctness or safety, or before a destructive or external action or a change of scope.
 </default_follow_through_policy>
 ```
 
@@ -60,7 +70,7 @@ Use for debugging, implementation, or any multi-step task that should not stop e
 ```xml
 <completeness_contract>
 Resolve the task fully before stopping.
-Do not stop at the first plausible answer.
+Do not stop at the first plausible answer, and do not end on a plan or a suggested next step when that step is within the task: take it.
 Check whether there are follow-on fixes, edge cases, or cleanup needed for a correct result.
 </completeness_contract>
 ```
@@ -71,8 +81,9 @@ Use when correctness matters.
 
 ```xml
 <verification_loop>
-Before finalizing, verify the result against the task requirements and the changed files or tool outputs.
-If a check fails, revise the answer instead of reporting the first draft.
+Before finalizing, run the checks the task names (targeted tests, the full test suite, type check, lint, build) and verify the result against the success criteria.
+If a check fails, fix the cause and rerun it instead of reporting the first draft.
+If a check cannot run, say so and run the next best check.
 </verification_loop>
 ```
 
@@ -135,6 +146,18 @@ Use for long-running tool-heavy tasks.
 Keep using tools until you have enough evidence to finish the task confidently.
 Do not abandon the workflow after a partial read when another targeted check would change the answer.
 </tool_persistence_rules>
+```
+
+### `project_conventions`
+
+Use when the repository has conventions Codex would not find on its own.
+
+```xml
+<project_conventions>
+Follow the repository's AGENTS.md and existing patterns. Reuse existing helpers and APIs instead of adding new layers.
+Keep code readable; avoid dense one-liners and new abstractions the task does not need.
+Add or update tests in the project's existing style when behaviour changes.
+</project_conventions>
 ```
 
 ## Task-Specific Blocks
