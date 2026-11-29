@@ -329,12 +329,15 @@ export function renderNativeReviewResult(result, meta) {
     ""
   ];
 
+  if (result.status !== 0) {
+    const errorMessage = result.error?.message;
+    lines.push(errorMessage ? `Codex review failed: ${errorMessage}` : "Codex review failed.");
+    if (stdout) lines.push("");
+  }
   if (stdout) {
     lines.push(stdout);
   } else if (result.status === 0) {
     lines.push("Codex review completed without any stdout output.");
-  } else {
-    lines.push("Codex review failed.");
   }
 
   if (stderr) {
@@ -477,9 +480,10 @@ export function renderStoredJobResult(job, storedJob) {
   const rawOutput =
     (typeof storedJob?.result?.rawOutput === "string" && storedJob.result.rawOutput) ||
     (typeof storedJob?.result?.codex?.stdout === "string" && storedJob.result.codex.stdout);
+  const failureMessage = storedJob?.result?.failureMessage ?? storedJob?.result?.codex?.error?.message;
   const resultText =
     (isStructuredReviewStoredResult(storedJob) && storedJob?.rendered) ||
-    (rawOutput && renderWithModelSelection(rawOutput, selection)) ||
+    (rawOutput && renderWithModelSelection([failureMessage, rawOutput].filter(Boolean).join("\n\n"), selection)) ||
     storedJob?.rendered;
   if (resultText) {
     const output = resultText.endsWith("\n") ? resultText : `${resultText}\n`;

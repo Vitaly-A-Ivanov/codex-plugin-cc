@@ -268,6 +268,53 @@ for (const behavior of ["missing-turn-id", "missing-turn-id-buffered"]) {
   });
 }
 
+test("an unanswered thread/start fails at the configured request deadline", (t) => {
+  const { command } = setUp(t, "stalled-thread-start", {
+    timeout: 5000,
+    env: { ...directAppServerEnv, CODEX_COMPANION_REQUEST_TIMEOUT_MS: "400" }
+  });
+  const result = command("task", "test unanswered request");
+  assert.equal(result.status, 1, result.error?.message ?? result.stderr);
+  assert.ok(result.stderr.includes("thread/start request timed out after 400 ms"), result.stderr);
+});
+
+for (const behavior of ["terminal-turn-error", "failed-turn-with-output"]) {
+  test("task keeps the error and partial output from " + behavior, (t) => {
+    const { command, repo, fakeState } = setUp(t, behavior, { timeout: 5000 });
+    const result = command("task", "test turn failure");
+    assert.equal(result.status, 1, result.error?.message ?? result.stderr);
+    assert.match(result.stdout, /Codex task failed: Task dependency failed/);
+    assert.match(result.stdout, /Partial task output/);
+    const [job] = listJobs(repo);
+    assert.equal(job.status, "failed");
+    const stored = command("result", job.id);
+    assert.match(stored.stdout, /Task dependency failed/);
+    assert.match(stored.stdout, /Partial task output/);
+
+    const followUp = command("task", "follow up");
+    assert.equal(followUp.status, 0, followUp.error?.message ?? followUp.stderr);
+    assert.equal(fakeState().appServerStarts, 1);
+  });
+}
+
+test("a retryable turn error can be followed by a successful result", (t) => {
+  const { command } = setUp(t, "retryable-turn-error", { timeout: 5000 });
+  const result = command("task", "test retryable error");
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+  assert.match(result.stdout, /Handled the requested task/);
+  assert.doesNotMatch(result.stdout, /Task dependency failed/);
+});
+
+test("a turn can run longer than the request deadline", (t) => {
+  const { command } = setUp(t, "broker-idle-slow-task", {
+    timeout: 5000,
+    env: { ...directAppServerEnv, CODEX_COMPANION_REQUEST_TIMEOUT_MS: "400" }
+  });
+  const result = command("task", "test a long turn");
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+  assert.match(result.stdout, /Handled the requested task/);
+});
+
 test("review-plan sends the fixed read-only prompt for a single plan", (t) => {
   const { repo, command, fakeState } = setUp(t);
   const folder = path.join(repo, "target");

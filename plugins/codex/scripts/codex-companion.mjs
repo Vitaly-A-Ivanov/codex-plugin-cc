@@ -424,6 +424,7 @@ async function executeReviewRun(request) {
         status: result.status,
         stderr: result.stderr,
         stdout: result.reviewText,
+        ...(result.error ? { error: result.error } : {}),
         reasoning: result.reasoningSummary
       }
     };
@@ -431,7 +432,8 @@ async function executeReviewRun(request) {
       {
         status: result.status,
         stdout: result.reviewText,
-        stderr: result.stderr
+        stderr: result.stderr,
+        error: result.error
       },
       { reviewLabel: reviewName, targetLabel: target.label, reasoningSummary: result.reasoningSummary }
     );
@@ -443,7 +445,7 @@ async function executeReviewRun(request) {
       turnId: result.turnId,
       payload,
       rendered: renderWithModelSelection(rendered, result.selection),
-      summary: firstMeaningfulLine(result.reviewText, `${reviewName} completed.`),
+      summary: firstMeaningfulLine(result.error?.message || result.reviewText, `${reviewName} completed.`),
       jobTitle: `Codex ${reviewName}`,
       jobClass: "review",
       targetLabel: target.label
@@ -586,11 +588,13 @@ async function executePromptRun(cwd, request) {
   });
 
   const rawOutput = typeof result.finalMessage === "string" ? result.finalMessage : "";
-  const failureMessage = result.error?.message ?? result.stderr ?? "";
+  const failureMessage = result.status === 0 ? "" : (
+    `Codex task failed: ${result.error?.message || result.stderr || `Turn ended with status ${result.turn?.status ?? "failed"}.`}`
+  );
   const rendered = renderTaskResult(
     {
-      rawOutput,
-      failureMessage,
+      rawOutput: [failureMessage, rawOutput].filter(Boolean).join("\n\n"),
+      failureMessage: result.stderr,
       reasoningSummary: result.reasoningSummary
     },
     { threadId: result.threadId }
@@ -602,6 +606,8 @@ async function executePromptRun(cwd, request) {
     ...result.selection,
     threadId: result.threadId,
     rawOutput,
+    ...(failureMessage ? { failureMessage } : {}),
+    ...(result.error ? { error: result.error } : {}),
     touchedFiles: result.touchedFiles,
     reasoningSummary: result.reasoningSummary,
     ...(worktree ? { jobId: request.jobId, worktree, worktreeChanges } : {})
@@ -617,7 +623,7 @@ async function executePromptRun(cwd, request) {
       rendered + (worktree ? renderWorktreeResult(worktree, worktreeChanges, request.jobId) : ""),
       result.selection
     ),
-    summary: firstMeaningfulLine(rawOutput, firstMeaningfulLine(failureMessage, `${request.title} finished.`))
+    summary: firstMeaningfulLine(failureMessage || rawOutput || result.stderr, `${request.title} finished.`)
   };
 }
 

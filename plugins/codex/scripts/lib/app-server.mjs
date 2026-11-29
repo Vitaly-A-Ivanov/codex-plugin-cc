@@ -22,6 +22,21 @@ const PLUGIN_MANIFEST = JSON.parse(fs.readFileSync(PLUGIN_MANIFEST_URL, "utf8"))
 export const BROKER_ENDPOINT_ENV = "CODEX_COMPANION_APP_SERVER_ENDPOINT";
 export const BROKER_BUSY_RPC_CODE = -32001;
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
+const TIMED_REQUESTS = new Set([
+  "initialize",
+  "account/read",
+  "config/read",
+  "thread/start",
+  "thread/resume",
+  "thread/unsubscribe",
+  "thread/name/set",
+  "thread/list",
+  "turn/start",
+  "turn/interrupt",
+  "review/start"
+]);
+
 /** @type {ClientInfo} */
 const DEFAULT_CLIENT_INFO = {
   title: "Codex Plugin",
@@ -58,6 +73,10 @@ class AppServerClientBase {
   constructor(cwd, options = {}) {
     this.cwd = cwd;
     this.options = options;
+    const timeoutMs = Number((options.env ?? process.env).CODEX_COMPANION_REQUEST_TIMEOUT_MS);
+    this.requestTimeoutMs = Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 2147483647
+      ? timeoutMs
+      : DEFAULT_REQUEST_TIMEOUT_MS;
     this.pending = new Map();
     this.nextId = 1;
     this.stderr = "";
@@ -91,9 +110,21 @@ class AppServerClientBase {
     const id = this.nextId;
     this.nextId += 1;
 
-    return new Promise((resolve, reject) => {
+    let timer;
+    /** @type {Promise<import("./app-server-protocol").AppServerResponse<M>>} */
+    const response = new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject, method });
+      if (TIMED_REQUESTS.has(method)) {
+        timer = setTimeout(() => {
+          reject(new Error(`Codex app-server ${method} request timed out after ${this.requestTimeoutMs} ms.`));
+        }, this.requestTimeoutMs);
+        timer.unref?.();
+      }
       this.sendMessage({ id, method, params });
+    });
+    return response.finally(() => {
+      clearTimeout(timer);
+      this.pending.delete(id);
     });
   }
 
@@ -379,7 +410,7 @@ export class CodexAppServerClient {
       await client.initialize();
       return client;
     } catch (error) {
-      if (signal && !signal.aborted) client.abort(error);
+      if (!signal?.aborted) client.abort(error);
       throw error;
     }
   }

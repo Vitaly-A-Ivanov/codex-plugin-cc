@@ -328,6 +328,7 @@ rl.on("line", (line) => {
         break;
 
       case "thread/start": {
+        if (BEHAVIOR === "stalled-thread-start") break;
         if (BEHAVIOR === "auth-run-fails") {
           throw new Error("authentication expired; run codex login");
         }
@@ -730,6 +731,28 @@ rl.on("line", (line) => {
           }
           if (BEHAVIOR !== "with-subagent-no-main-turn-completed") {
             send({ method: "turn/completed", params: { threadId: thread.id, turn: buildTurn(turnId, "completed") } });
+          }
+          break;
+        }
+
+        if (["terminal-turn-error", "failed-turn-with-output", "retryable-turn-error"].includes(BEHAVIOR) &&
+            state.turnStarts.length === 1) {
+          const error = { message: "Task dependency failed." };
+          send({ method: "turn/started", params: { threadId: thread.id, turn: buildTurn(turnId) } });
+          send({
+            method: "item/completed",
+            params: { threadId: thread.id, turnId, item: { type: "agentMessage", id: "partial", text: "Partial task output." } }
+          });
+          if (BEHAVIOR === "failed-turn-with-output") {
+            send({ method: "turn/completed", params: { threadId: thread.id, turn: buildTurn(turnId, "failed", error) } });
+          } else {
+            const willRetry = BEHAVIOR === "retryable-turn-error";
+            send({ method: "error", params: { threadId: thread.id, turnId, error, willRetry } });
+            if (willRetry) {
+              emitTurnCompletedLater(thread.id, turnId, {
+                completed: { type: "agentMessage", id: "result", text: payload, phase: "final_answer" }
+              }, 200);
+            }
           }
           break;
         }

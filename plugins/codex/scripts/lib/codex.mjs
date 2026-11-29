@@ -380,6 +380,7 @@ function completeTurn(state, turn = null, options = {}) {
 
   if (turn) {
     state.finalTurn = turn;
+    state.error = turn.error ?? null;
     Object.assign(state.selection, readModelSelection(turn));
     if (!state.turnId) {
       state.turnId = turn.id;
@@ -521,6 +522,8 @@ function recordItem(state, item, lifecycle, threadId = null) {
 }
 
 function applyTurnNotification(state, message) {
+  if (state.completed) return;
+
   switch (message.method) {
     case "thread/started":
       registerThread(state, message.params.thread.id, {
@@ -573,10 +576,26 @@ function applyTurnNotification(state, message) {
         emitProgress(state.onProgress, update?.message, update?.phase ?? null);
       }
       break;
-    case "error":
-      state.error = message.params.error;
-      emitProgress(state.onProgress, `Codex error: ${message.params.error.message}`, "failed");
+    case "error": {
+      const { error, threadId, turnId, willRetry } = message.params;
+      const terminal = threadId === state.threadId && willRetry === false;
+      const sourceLabel = labelForThread(state, threadId);
+      const source = sourceLabel ? `Subagent ${sourceLabel}` : "Codex";
+      emitProgress(state.onProgress, `${source} error: ${error.message}`, terminal ? "failed" : null);
+      if (terminal) {
+        completeTurn(state, {
+          id: turnId,
+          status: "failed",
+          error,
+          items: [],
+          itemsView: "full",
+          startedAt: null,
+          completedAt: Math.floor(Date.now() / 1000),
+          durationMs: null
+        });
+      }
       break;
+    }
     case "turn/completed":
       if ((message.params.threadId ?? null) !== state.threadId) {
         state.activeSubagentTurns.delete(message.params.threadId);
@@ -1268,7 +1287,7 @@ export async function runAppServerTurn(cwd, options = {}) {
       finalMessage: turnState.lastAgentMessage,
       reasoningSummary: turnState.reasoningSummary,
       turn: turnState.finalTurn,
-      error: turnState.error ?? turnState.finalTurn?.error,
+      error: turnState.error,
       ...(investigationFailed ? { investigationFailed } : {}),
       stderr: cleanCodexStderr(client.stderr),
       fileChanges: turnState.fileChanges,

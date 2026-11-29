@@ -24,8 +24,9 @@ function buildStreamThreadIds(method, params, result) {
 }
 
 function completesStream(params, stream) {
+  const turnId = params?.turn?.id ?? params?.turnId;
   return (!params?.threadId || stream.threadIds.has(params.threadId)) &&
-    (!params?.turn?.id || !stream.turnId || params.turn.id === stream.turnId);
+    (!turnId || !stream.turnId || turnId === stream.turnId);
 }
 
 function buildJsonRpcError(code, message, data) {
@@ -103,7 +104,9 @@ async function main() {
   function routeNotification(message) {
     const target = activeRequestSocket ?? activeStream?.socket;
     if (target) send(target, message);
-    if (message.method !== "turn/completed") return;
+    const terminalError = message.method === "error" && message.params?.willRetry === false &&
+      message.params.threadId && message.params.turnId;
+    if (message.method !== "turn/completed" && !terminalError) return;
 
     // The response and completion can arrive in the same read from Codex.
     startingStreamCompletions?.push(message.params);
