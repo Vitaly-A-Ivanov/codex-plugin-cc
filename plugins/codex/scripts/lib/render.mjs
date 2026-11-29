@@ -442,6 +442,7 @@ export function renderStoredJobResult(job, storedJob) {
   const threadId = storedJob?.threadId ?? job.threadId ?? null;
   const resumeCommand = threadId ? `codex resume ${threadId}` : null;
   const isTask = job.jobClass === "task" || job.kind === "task";
+  const hasChatLink = isTask || job.kind === "review-plan";
   if (isTask && storedJob?.result?.appChat) {
     return renderTaskResult(storedJob.result, { threadId, appChat: storedJob.result.appChat });
   }
@@ -455,7 +456,7 @@ export function renderStoredJobResult(job, storedJob) {
     storedJob?.rendered;
   if (resultText) {
     const output = resultText.endsWith("\n") ? resultText : `${resultText}\n`;
-    if (isTask) {
+    if (hasChatLink) {
       return appendTaskChat(output, threadId);
     }
     if (!threadId) {
@@ -475,7 +476,7 @@ export function renderStoredJobResult(job, storedJob) {
     lines.push(selectionLine);
   }
 
-  if (threadId && !isTask) {
+  if (threadId && !hasChatLink) {
     lines.push(`Codex session ID: ${threadId}`);
     lines.push(`Resume in Codex: ${resumeCommand}`);
   }
@@ -493,7 +494,7 @@ export function renderStoredJobResult(job, storedJob) {
   }
 
   const output = `${lines.join("\n").trimEnd()}\n`;
-  return isTask ? appendTaskChat(output, threadId) : output;
+  return hasChatLink ? appendTaskChat(output, threadId) : output;
 }
 
 export function renderCancelReport(job) {

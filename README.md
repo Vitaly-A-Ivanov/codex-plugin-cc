@@ -11,6 +11,7 @@ they already have.
 
 - `/codex:review` for a normal read-only Codex review
 - `/codex:adversarial-review` for a steerable challenge review
+- `/codex:review-plan` for an independent read-only review of a plan
 - `/codex:rescue`, `/codex:transfer`, `/codex:status`, `/codex:result`, and `/codex:cancel` to delegate work, hand off sessions, and manage background jobs
 
 ## Requirements
@@ -122,6 +123,17 @@ Examples:
 ```
 
 This command is read-only. It does not fix code.
+
+### `/codex:review-plan`
+
+```text
+/codex:review-plan docs/superpowers/plans/my-plan.md
+/codex:review-plan --background
+```
+
+Codex reads the plan and the code it refers to using a fixed, read-only prompt. It reports problems, missing steps, risks, wrong assumptions and questions by plan section. The command returns the review and a Codex chat link.
+
+If you omit the path, the command selects the most recently modified `*.md` in `docs/superpowers/plans/` under the current folder or `--cwd <folder>`. Use `--background` to run in the background or `--wait` to run in the foreground. You can also pass `--model`, `--effort`, or `--no-browser`. Put flags before the path.
 
 ### `/codex:rescue`
 

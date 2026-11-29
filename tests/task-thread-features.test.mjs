@@ -223,3 +223,53 @@ test("task omits the model line when Codex omits both fields", (t) => {
     assert.doesNotMatch(result.stdout, /^ *(?:Model|Effort):/m);
   }
 });
+
+test("review-plan sends the fixed read-only prompt for a single plan", (t) => {
+  const { repo, command, fakeState } = setUp(t);
+  const folder = path.join(repo, "target");
+  fs.mkdirSync(folder);
+  fs.writeFileSync(path.join(folder, "release plan.md"), "# Release plan\n");
+
+  const result = command("review-plan", "--wait", "--cwd", folder, "--model", "gpt-6.2-sol",
+    "--effort", "high", "--", "release plan.md");
+  assert.equal(result.status, 0, result.stderr);
+  const state = fakeState();
+  assert.equal(state.lastThreadStartParams.cwd, folder);
+  assert.equal(state.lastThreadStartParams.sandbox, "read-only");
+  assert.equal(state.lastThreadStartParams.approvalPolicy, "never");
+  assert.equal(state.lastTurnStart.model, "gpt-6.2-sol");
+  assert.equal(state.lastTurnStart.effort, "high");
+  const template = fs.readFileSync(new URL("../plugins/codex/prompts/review-plan.md", import.meta.url), "utf8");
+  assert.equal(state.lastTurnStart.prompt, template.replace("{{PLAN_PATH}}", JSON.stringify(path.join(folder, "release plan.md"))).trim());
+  assert.match(result.stdout, /codex:\/\/threads\/thr_1/);
+  assert.equal(command("review-plan", "--cwd", folder, "release plan.md", "focus on auth").status, 1);
+  assert.equal(fakeState().nextTurnId, 2);
+});
+
+test("review-plan uses the newest Markdown plan and can run in the background", (t) => {
+  const { repo, command, fakeState } = setUp(t);
+  const plans = path.join(repo, "docs", "superpowers", "plans");
+  fs.mkdirSync(plans, { recursive: true });
+  for (const [file, timestamp] of [["a-new.md", 200], ["z-old.md", 100], ["ignore.txt", 300]]) {
+    const fullPath = path.join(plans, file);
+    fs.writeFileSync(fullPath, "# Plan\n");
+    fs.utimesSync(fullPath, timestamp, timestamp);
+  }
+
+  const launched = command("review-plan", "--background", "--no-browser", "--json");
+  assert.equal(launched.status, 0, launched.stderr);
+  const { jobId } = JSON.parse(launched.stdout);
+  const status = command("status", jobId, "--wait", "--json", "--poll-interval-ms", "100", "--timeout-ms", "10000");
+  assert.equal(status.status, 0, status.stderr);
+  assert.equal(JSON.parse(status.stdout).job.status, "completed");
+  assert.ok(fakeState().lastTurnStart.prompt.includes(path.join(plans, "a-new.md")));
+  assert.match(command("result", jobId).stdout, /codex:\/\/threads\/thr_1/);
+});
+
+test("review-plan errors before starting Codex when there is no default plan", (t) => {
+  const { command, fakeState } = setUp(t);
+  const result = command("review-plan");
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /No Markdown plans found in .*docs[/\\]superpowers[/\\]plans/);
+  assert.equal(fakeState(), null);
+});

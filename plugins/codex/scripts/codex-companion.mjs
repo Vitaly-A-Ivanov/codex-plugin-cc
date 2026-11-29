@@ -28,6 +28,7 @@ import { resolveClaudeSessionPath } from "./lib/claude-session-transfer.mjs";
 import { listSupportedEfforts } from "./lib/efforts.mjs";
 import { readStdinIfPiped } from "./lib/fs.mjs";
 import { collectReviewContext, ensureGitRepository, resolveReviewTarget } from "./lib/git.mjs";
+import { resolvePlanReviewPath } from "./lib/plan-review.mjs";
 import { binaryAvailable, getProcessLiveness, terminateProcessTree } from "./lib/process.mjs";
 import { loadPromptTemplate, interpolateTemplate } from "./lib/prompts.mjs";
 import { assertSubscriptionSignIn, readSignInMode } from "./lib/signin.mjs";
@@ -86,6 +87,7 @@ function printUsage() {
       "  node scripts/codex-companion.mjs setup [--browser-command <path> --browser-token-file <path> | --disable-browser]",
       "  node scripts/codex-companion.mjs review [--wait|--background] [--no-browser] [--base <ref>] [--scope <auto|working-tree|branch>]",
       "  node scripts/codex-companion.mjs adversarial-review [--wait|--background] [--no-browser] [--base <ref>] [--scope <auto|working-tree|branch>] [focus text]",
+      "  node scripts/codex-companion.mjs review-plan [--background|--wait] [--model <model>] [--effort <level>] [--no-browser] [--cwd <folder>] [path]",
       "  node scripts/codex-companion.mjs task [--background] [--read-only] [--no-browser] [--in-app|--resume-last|--resume|--resume-id <thread-id>|--fresh] [--model <model|spark>] [--effort <level>] [prompt]",
       "  node scripts/codex-companion.mjs transfer [--source <claude-jsonl>] [--json]",
       "  node scripts/codex-companion.mjs status [job-id] [--all] [--json]",
@@ -537,7 +539,17 @@ async function executeTaskRun(request) {
     throw new Error("Provide a prompt, a prompt file, piped stdin, or use --resume-last or --resume-id.");
   }
 
-  const result = await runAppServerTurn(workspaceRoot, {
+  return executePromptRun(workspaceRoot, {
+    ...request,
+    resumeThreadId,
+    title: taskMetadata.title,
+    threadName: resumeThreadId ? null : buildPersistentTaskThreadName(request.prompt || DEFAULT_CONTINUE_PROMPT)
+  });
+}
+
+async function executePromptRun(cwd, request) {
+  const { resumeThreadId } = request;
+  const result = await runAppServerTurn(cwd, {
     resumeThreadId,
     prompt: request.prompt,
     defaultPrompt: resumeThreadId ? DEFAULT_CONTINUE_PROMPT : "",
@@ -545,10 +557,11 @@ async function executeTaskRun(request) {
     noBrowser: request.noBrowser,
     effort: request.effort,
     sandbox: request.readOnly ? "read-only" : null,
+    approvalPolicy: request.approvalPolicy,
     jobId: request.jobId,
     onProgress: request.onProgress,
     persistThread: true,
-    threadName: resumeThreadId ? null : buildPersistentTaskThreadName(request.prompt || DEFAULT_CONTINUE_PROMPT)
+    threadName: request.threadName
   });
 
   const rawOutput = typeof result.finalMessage === "string" ? result.finalMessage : "";
@@ -577,9 +590,7 @@ async function executeTaskRun(request) {
     turnId: result.turnId,
     payload,
     rendered: renderWithModelSelection(rendered, result.selection),
-    summary: firstMeaningfulLine(rawOutput, firstMeaningfulLine(failureMessage, `${taskMetadata.title} finished.`)),
-    jobTitle: taskMetadata.title,
-    jobClass: "task"
+    summary: firstMeaningfulLine(rawOutput, firstMeaningfulLine(failureMessage, `${request.title} finished.`))
   };
 }
 
@@ -613,8 +624,8 @@ function renderQueuedTaskLaunch(payload, inApp) {
 }
 
 function getJobKindLabel(kind, jobClass) {
-  if (kind === "adversarial-review") {
-    return "adversarial-review";
+  if (kind === "adversarial-review" || kind === "review-plan") {
+    return kind;
   }
   return jobClass === "review" ? "review" : "rescue";
 }
@@ -820,6 +831,61 @@ async function handleReview(argv) {
   });
 }
 
+async function handlePlanReview(argv) {
+  const [raw] = argv;
+  const literalPath = argv.length === 1 && !raw.startsWith("-") &&
+    fs.statSync(path.resolve(raw), { throwIfNoEntry: false })?.isFile();
+  const { options, positionals } = parseCommandInput(literalPath ? ["--", raw] : argv, {
+    valueOptions: ["model", "effort", "cwd"],
+    booleanOptions: ["json", "background", "wait", "no-browser"]
+  });
+  if (positionals.length > 1) {
+    throw new Error("Pass only one plan file path and flags to review-plan.");
+  }
+  if (options.background && options.wait) {
+    throw new Error("Choose either --background or --wait.");
+  }
+
+  const cwd = resolveCommandCwd(options);
+  const plan = resolvePlanReviewPath(cwd, positionals[0]);
+  const title = "Codex Plan Review";
+  const job = createCompanionJob({
+    prefix: "review",
+    kind: "review-plan",
+    title,
+    workspaceRoot: resolveCommandWorkspace(options),
+    jobClass: "review",
+    summary: `Review ${path.basename(plan)}`
+  });
+  const model = normalizeRequestedModel(options.model);
+  const request = {
+    cwd,
+    title,
+    planReview: true,
+    model,
+    effort: normalizeReasoningEffort(options.effort, model),
+    noBrowser: options["no-browser"],
+    readOnly: true,
+    approvalPolicy: "never",
+    jobId: job.id,
+    threadName: `${title}: ${path.basename(plan)}`,
+    prompt: interpolateTemplate(loadPromptTemplate(ROOT_DIR, "review-plan"), { PLAN_PATH: JSON.stringify(plan) })
+  };
+
+  assertSubscriptionSignIn();
+  if (options.background) {
+    ensureCodexAvailable(cwd);
+    const { payload } = enqueueBackgroundTask(cwd, job, request);
+    outputCommandResult(payload, renderQueuedTaskLaunch(payload, false), options.json);
+    return;
+  }
+  await runForegroundCommand(
+    job,
+    (onProgress) => executePromptRun(cwd, { ...request, onProgress }),
+    { json: options.json }
+  );
+}
+
 async function handleTask(argv) {
   const { options, positionals } = parseCommandInput(argv, {
     valueOptions: ["model", "effort", "cwd", "prompt-file", "resume-id"],
@@ -989,9 +1055,14 @@ async function handleTaskWorker(argv) {
       workspaceRoot,
       logFile
     },
-    () => request.inApp
-      ? executeAppTaskRun(request, progress)
-      : executeTaskRun({ ...request, onProgress: progress }),
+    () => {
+      if (request.inApp) return executeAppTaskRun(request, progress);
+      if (request.planReview) {
+        assertSubscriptionSignIn();
+        return executePromptRun(request.cwd, { ...request, onProgress: progress });
+      }
+      return executeTaskRun({ ...request, onProgress: progress });
+    },
     { logFile }
   );
 }
@@ -1177,6 +1248,9 @@ async function main() {
       await handleReviewCommand(argv, {
         reviewName: "Adversarial Review"
       });
+      break;
+    case "review-plan":
+      await handlePlanReview(argv);
       break;
     case "task":
       await handleTask(argv);
