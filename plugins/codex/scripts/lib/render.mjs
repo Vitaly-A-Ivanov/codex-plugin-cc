@@ -313,14 +313,25 @@ export function renderNativeReviewResult(result, meta) {
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
-export function renderTaskResult(parsedResult, meta) {
-  const rawOutput = typeof parsedResult?.rawOutput === "string" ? parsedResult.rawOutput : "";
-  if (rawOutput) {
-    return rawOutput.endsWith("\n") ? rawOutput : `${rawOutput}\n`;
+function appendTaskChat(output, threadId) {
+  if (!threadId) {
+    return output;
   }
 
-  const message = String(parsedResult?.failureMessage ?? "").trim() || "Codex did not return a final message.";
-  return `${message}\n`;
+  const chatDetails = [
+    `Codex session ID: ${threadId}`,
+    `Codex chat: codex://threads/${threadId}`,
+    "(If the app says it is open in another app, wait for the job to finish or use Branch chat.)",
+    ""
+  ].join("\n");
+  return output.endsWith(chatDetails) ? output : `${output}\n${chatDetails}`;
+}
+
+export function renderTaskResult(parsedResult, meta) {
+  const rawOutput = typeof parsedResult?.rawOutput === "string" ? parsedResult.rawOutput : "";
+  const message = rawOutput || String(parsedResult?.failureMessage ?? "").trim() || "Codex did not return a final message.";
+  const output = message.endsWith("\n") ? message : `${message}\n`;
+  return appendTaskChat(output, meta?.threadId);
 }
 
 export function renderStatusReport(report) {
@@ -391,28 +402,18 @@ export function renderJobStatusReport(job) {
 export function renderStoredJobResult(job, storedJob) {
   const threadId = storedJob?.threadId ?? job.threadId ?? null;
   const resumeCommand = threadId ? `codex resume ${threadId}` : null;
-  if (isStructuredReviewStoredResult(storedJob) && storedJob?.rendered) {
-    const output = storedJob.rendered.endsWith("\n") ? storedJob.rendered : `${storedJob.rendered}\n`;
-    if (!threadId) {
-      return output;
-    }
-    return `${output}\nCodex session ID: ${threadId}\nResume in Codex: ${resumeCommand}\n`;
-  }
-
+  const isTask = job.jobClass === "task" || job.kind === "task";
   const rawOutput =
+    (isStructuredReviewStoredResult(storedJob) && storedJob?.rendered) ||
     (typeof storedJob?.result?.rawOutput === "string" && storedJob.result.rawOutput) ||
     (typeof storedJob?.result?.codex?.stdout === "string" && storedJob.result.codex.stdout) ||
+    storedJob?.rendered ||
     "";
   if (rawOutput) {
     const output = rawOutput.endsWith("\n") ? rawOutput : `${rawOutput}\n`;
-    if (!threadId) {
-      return output;
+    if (isTask) {
+      return appendTaskChat(output, threadId);
     }
-    return `${output}\nCodex session ID: ${threadId}\nResume in Codex: ${resumeCommand}\n`;
-  }
-
-  if (storedJob?.rendered) {
-    const output = storedJob.rendered.endsWith("\n") ? storedJob.rendered : `${storedJob.rendered}\n`;
     if (!threadId) {
       return output;
     }
@@ -426,7 +427,7 @@ export function renderStoredJobResult(job, storedJob) {
     `Status: ${job.status}`
   ];
 
-  if (threadId) {
+  if (threadId && !isTask) {
     lines.push(`Codex session ID: ${threadId}`);
     lines.push(`Resume in Codex: ${resumeCommand}`);
   }
@@ -443,7 +444,8 @@ export function renderStoredJobResult(job, storedJob) {
     lines.push("", "No captured result payload was stored for this job.");
   }
 
-  return `${lines.join("\n").trimEnd()}\n`;
+  const output = `${lines.join("\n").trimEnd()}\n`;
+  return isTask ? appendTaskChat(output, threadId) : output;
 }
 
 export function renderCancelReport(job) {

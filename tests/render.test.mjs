@@ -1,7 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { renderReviewResult, renderStoredJobResult } from "../plugins/codex/scripts/lib/render.mjs";
+import { renderReviewResult, renderStoredJobResult, renderTaskResult } from "../plugins/codex/scripts/lib/render.mjs";
+
+test("renderTaskResult links to the task chat in the Codex app", () => {
+  const output = renderTaskResult({ rawOutput: "Task completed." }, { threadId: "abc" });
+
+  assert.match(output, /^Codex chat: codex:\/\/threads\/abc$/m);
+  assert.match(output, /\(If the app says it is open in another app, wait for the job to finish or use Branch chat\.\)/);
+});
 
 test("renderReviewResult degrades gracefully when JSON is missing required review fields", () => {
   const output = renderReviewResult(

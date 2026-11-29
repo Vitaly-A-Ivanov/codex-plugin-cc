@@ -165,7 +165,53 @@ test("review renders a no-findings result from app-server review/start", () => {
   assert.equal(result.status, 0);
   assert.match(result.stdout, /Reviewed uncommitted changes/);
   assert.match(result.stdout, /No material issues found/);
+  const state = JSON.parse(fs.readFileSync(path.join(binDir, "fake-codex-state.json"), "utf8"));
+  assert.equal(state.lastThreadStartParams.sandbox, "read-only");
+  assert.equal(state.lastThreadStartParams.approvalPolicy, "never");
 });
+
+for (const { args, sandbox, prompt } of [
+  { args: ["do x"], sandbox: null, prompt: "do x" },
+  { args: ["--read-only", "look"], sandbox: "read-only", prompt: "look" },
+  { args: ["--write", "do x"], sandbox: null, prompt: "do x" }
+]) {
+  test(`task ${args.join(" ")} sends the expected permissions`, () => {
+    const repo = makeTempDir();
+    const binDir = makeTempDir();
+    installFakeCodex(binDir);
+    initGitRepo(repo);
+
+    const result = run("node", [SCRIPT, "task", ...args], { cwd: repo, env: buildEnv(binDir) });
+
+    assert.equal(result.status, 0, result.stderr);
+    const state = JSON.parse(fs.readFileSync(path.join(binDir, "fake-codex-state.json"), "utf8"));
+    assert.equal(state.lastThreadStartParams.sandbox, sandbox);
+    assert.equal(state.lastThreadStartParams.approvalPolicy, null);
+    assert.equal(state.lastTurnStart.prompt, prompt);
+  });
+}
+
+for (const args of [["task", "--help"], ["task", "-h"], ["review", "--help"]]) {
+  test(`${args.join(" ")} prints usage without starting a thread`, () => {
+    const repo = makeTempDir();
+    const binDir = makeTempDir();
+    const statePath = path.join(binDir, "fake-codex-state.json");
+    installFakeCodex(binDir);
+    initGitRepo(repo);
+    fs.writeFileSync(path.join(repo, "README.md"), "hello\n");
+    run("git", ["add", "README.md"], { cwd: repo });
+    run("git", ["commit", "-m", "init"], { cwd: repo });
+    fs.writeFileSync(path.join(repo, "README.md"), "hello again\n");
+
+    const result = run("node", [SCRIPT, ...args], { cwd: repo, env: buildEnv(binDir) });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^Usage:/);
+    const state = fs.existsSync(statePath) ? JSON.parse(fs.readFileSync(statePath, "utf8")) : { threads: [] };
+    assert.equal(state.threads.length, 0);
+    assert.equal(state.appServerStarts ?? 0, 0);
+  });
+}
 
 test("task runs when the active provider does not require OpenAI login", () => {
   const repo = makeTempDir();
@@ -554,7 +600,11 @@ test("task --resume-last resumes the latest persisted task thread", () => {
   });
 
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, "Resumed the prior run.\nFollow-up prompt accepted.\n");
+  const state = JSON.parse(fs.readFileSync(path.join(binDir, "fake-codex-state.json"), "utf8"));
+  assert.equal(state.lastThreadResumeParams.sandbox, null);
+  assert.equal(state.lastThreadResumeParams.approvalPolicy, null);
+  assert.equal(result.stdout.split("\nCodex session ID:")[0], "Resumed the prior run.\nFollow-up prompt accepted.\n");
+  assert.match(result.stdout, /^Codex chat: codex:\/\/threads\/thr_1$/m);
 });
 
 test("task-resume-candidate returns the latest rescue thread from the current session", () => {
@@ -767,7 +817,8 @@ test("write task output focuses on the Codex result without generic follow-up hi
   });
 
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, "Handled the requested task.\nTask prompt accepted.\n");
+  assert.equal(result.stdout.split("\nCodex session ID:")[0], "Handled the requested task.\nTask prompt accepted.\n");
+  assert.match(result.stdout, /^Codex chat: codex:\/\/threads\/thr_1$/m);
 });
 
 test("task --resume acts like --resume-last without leaking the flag into the prompt", () => {
@@ -905,7 +956,7 @@ test("task waits for the main thread to complete before returning the final resu
   });
 
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, "Handled the requested task.\nTask prompt accepted.\n");
+  assert.equal(result.stdout.split("\nCodex session ID:")[0], "Handled the requested task.\nTask prompt accepted.\n");
 });
 
 test("task ignores later subagent messages when choosing the final returned output", () => {
@@ -923,7 +974,7 @@ test("task ignores later subagent messages when choosing the final returned outp
   });
 
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, "Handled the requested task.\nTask prompt accepted.\n");
+  assert.equal(result.stdout.split("\nCodex session ID:")[0], "Handled the requested task.\nTask prompt accepted.\n");
 });
 
 test("task can finish after subagent work even if the parent turn/completed event is missing", () => {
@@ -941,7 +992,7 @@ test("task can finish after subagent work even if the parent turn/completed even
   });
 
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, "Handled the requested task.\nTask prompt accepted.\n");
+  assert.equal(result.stdout.split("\nCodex session ID:")[0], "Handled the requested task.\nTask prompt accepted.\n");
 });
 
 test("task using the shared broker still completes when Codex spawns subagents", () => {
@@ -971,7 +1022,7 @@ test("task using the shared broker still completes when Codex spawns subagents",
   });
 
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, "Handled the requested task.\nTask prompt accepted.\n");
+  assert.equal(result.stdout.split("\nCodex session ID:")[0], "Handled the requested task.\nTask prompt accepted.\n");
 });
 
 test("task --background enqueues a detached worker and exposes per-job status", async () => {
@@ -1590,7 +1641,7 @@ test("result for a finished write-capable task returns the raw Codex final respo
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /^Handled the requested task\.\nTask prompt accepted\.\n/);
   assert.match(result.stdout, /Codex session ID: thr_[a-z0-9]+/i);
-  assert.match(result.stdout, /Resume in Codex: codex resume thr_[a-z0-9]+/i);
+  assert.match(result.stdout, /^Codex chat: codex:\/\/threads\/thr_[a-z0-9]+$/im);
 });
 
 test("cancel stops an active background job and marks it cancelled", async (t) => {
@@ -2017,6 +2068,8 @@ test("stop hook runs a stop-time review task and blocks on findings when the rev
   assert.match(blockedPayload.reason, /Missing empty-state guard/i);
 
   const fakeState = JSON.parse(fs.readFileSync(fakeStatePath, "utf8"));
+  assert.equal(fakeState.lastThreadStartParams.sandbox, "read-only");
+  assert.equal(fakeState.lastThreadStartParams.approvalPolicy, null);
   assert.match(fakeState.lastTurnStart.prompt, /<task>/i);
   assert.match(fakeState.lastTurnStart.prompt, /<compact_output_contract>/i);
   assert.match(fakeState.lastTurnStart.prompt, /Only review the work from the previous Claude turn/i);

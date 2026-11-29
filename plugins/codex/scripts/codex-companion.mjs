@@ -22,6 +22,7 @@ import {
     runAppServerTurn
   } from "./lib/codex.mjs";
 import { resolveClaudeSessionPath } from "./lib/claude-session-transfer.mjs";
+import { listSupportedEfforts } from "./lib/efforts.mjs";
 import { readStdinIfPiped } from "./lib/fs.mjs";
 import { collectReviewContext, ensureGitRepository, resolveReviewTarget } from "./lib/git.mjs";
 import { binaryAvailable, terminateProcessTree } from "./lib/process.mjs";
@@ -69,7 +70,6 @@ const ROOT_DIR = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const REVIEW_SCHEMA = path.join(ROOT_DIR, "schemas", "review-output.schema.json");
 const DEFAULT_STATUS_WAIT_TIMEOUT_MS = 240000;
 const DEFAULT_STATUS_POLL_INTERVAL_MS = 2000;
-const VALID_REASONING_EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh"]);
 const MODEL_ALIASES = new Map([["spark", "gpt-5.3-codex-spark"]]);
 const STOP_REVIEW_TASK_MARKER = "Run a stop-gate review of the previous Claude turn.";
 
@@ -80,11 +80,14 @@ function printUsage() {
       "  node scripts/codex-companion.mjs setup [--enable-review-gate|--disable-review-gate] [--json]",
       "  node scripts/codex-companion.mjs review [--wait|--background] [--base <ref>] [--scope <auto|working-tree|branch>]",
       "  node scripts/codex-companion.mjs adversarial-review [--wait|--background] [--base <ref>] [--scope <auto|working-tree|branch>] [focus text]",
-      "  node scripts/codex-companion.mjs task [--background] [--write] [--resume-last|--resume|--fresh] [--model <model|spark>] [--effort <none|minimal|low|medium|high|xhigh>] [prompt]",
+      "  node scripts/codex-companion.mjs task [--background] [--read-only] [--resume-last|--resume|--fresh] [--model <model|spark>] [--effort <level>] [prompt]",
       "  node scripts/codex-companion.mjs transfer [--source <claude-jsonl>] [--json]",
       "  node scripts/codex-companion.mjs status [job-id] [--all] [--json]",
       "  node scripts/codex-companion.mjs result [job-id] [--json]",
-      "  node scripts/codex-companion.mjs cancel [job-id] [--json]"
+      "  node scripts/codex-companion.mjs cancel [job-id] [--json]",
+      "",
+      "Tasks follow Codex permissions by default. Use --read-only to prevent file changes.",
+      "Effort levels depend on the model. Sol levels include low, medium, high, xhigh, max, ultra."
     ].join("\n")
   );
 }
@@ -112,7 +115,7 @@ function normalizeRequestedModel(model) {
   return MODEL_ALIASES.get(normalized.toLowerCase()) ?? normalized;
 }
 
-function normalizeReasoningEffort(effort) {
+function normalizeReasoningEffort(effort, model) {
   if (effort == null) {
     return null;
   }
@@ -120,10 +123,12 @@ function normalizeReasoningEffort(effort) {
   if (!normalized) {
     return null;
   }
-  if (!VALID_REASONING_EFFORTS.has(normalized)) {
-    throw new Error(
-      `Unsupported reasoning effort "${effort}". Use one of: none, minimal, low, medium, high, xhigh.`
-    );
+  const supportedEfforts = listSupportedEfforts({ model });
+  if (supportedEfforts && !supportedEfforts.includes(normalized)) {
+    throw new Error(`Unsupported reasoning effort "${effort}". Try ${supportedEfforts.join(", ")}.`);
+  }
+  if (!supportedEfforts && !/^[a-z]+$/.test(normalized)) {
+    throw new Error(`Unsupported reasoning effort "${effort}". Use a word made of letters.`);
   }
   return normalized;
 }
@@ -416,6 +421,7 @@ async function executeReviewRun(request) {
     prompt,
     model: request.model,
     sandbox: "read-only",
+    approvalPolicy: "never",
     outputSchema: readOutputSchema(REVIEW_SCHEMA),
     onProgress: request.onProgress
   });
@@ -493,7 +499,7 @@ async function executeTaskRun(request) {
     defaultPrompt: resumeThreadId ? DEFAULT_CONTINUE_PROMPT : "",
     model: request.model,
     effort: request.effort,
-    sandbox: request.write ? "workspace-write" : "read-only",
+    sandbox: request.readOnly ? "read-only" : null,
     onProgress: request.onProgress,
     persistThread: true,
     threadName: resumeThreadId ? null : buildPersistentTaskThreadName(request.prompt || DEFAULT_CONTINUE_PROMPT)
@@ -507,11 +513,7 @@ async function executeTaskRun(request) {
       failureMessage,
       reasoningSummary: result.reasoningSummary
     },
-    {
-      title: taskMetadata.title,
-      jobId: request.jobId ?? null,
-      write: Boolean(request.write)
-    }
+    { threadId: result.threadId }
   );
   const payload = {
     status: result.status,
@@ -529,8 +531,7 @@ async function executeTaskRun(request) {
     rendered,
     summary: firstMeaningfulLine(rawOutput, firstMeaningfulLine(failureMessage, `${taskMetadata.title} finished.`)),
     jobTitle: taskMetadata.title,
-    jobClass: "task",
-    write: Boolean(request.write)
+    jobClass: "task"
   };
 }
 
@@ -594,7 +595,7 @@ function createTrackedProgress(job, options = {}) {
   };
 }
 
-function buildTaskJob(workspaceRoot, taskMetadata, write) {
+function buildTaskJob(workspaceRoot, taskMetadata, readOnly) {
   return createCompanionJob({
     prefix: "task",
     kind: "task",
@@ -602,17 +603,17 @@ function buildTaskJob(workspaceRoot, taskMetadata, write) {
     workspaceRoot,
     jobClass: "task",
     summary: taskMetadata.summary,
-    write
+    write: !readOnly
   });
 }
 
-function buildTaskRequest({ cwd, model, effort, prompt, write, resumeLast, jobId }) {
+function buildTaskRequest({ cwd, model, effort, prompt, readOnly, resumeLast, jobId }) {
   return {
     cwd,
     model,
     effort,
     prompt,
-    write,
+    readOnly,
     resumeLast,
     jobId
   };
@@ -767,7 +768,7 @@ async function handleReview(argv) {
 async function handleTask(argv) {
   const { options, positionals } = parseCommandInput(argv, {
     valueOptions: ["model", "effort", "cwd", "prompt-file"],
-    booleanOptions: ["json", "write", "resume-last", "resume", "fresh", "background"],
+    booleanOptions: ["json", "read-only", "write", "resume-last", "resume", "fresh", "background"],
     aliasMap: {
       m: "model"
     }
@@ -776,7 +777,7 @@ async function handleTask(argv) {
   const cwd = resolveCommandCwd(options);
   const workspaceRoot = resolveCommandWorkspace(options);
   const model = normalizeRequestedModel(options.model);
-  const effort = normalizeReasoningEffort(options.effort);
+  const effort = normalizeReasoningEffort(options.effort, model);
   const prompt = readTaskPrompt(cwd, options, positionals);
 
   const resumeLast = Boolean(options["resume-last"] || options.resume);
@@ -784,7 +785,7 @@ async function handleTask(argv) {
   if (resumeLast && fresh) {
     throw new Error("Choose either --resume/--resume-last or --fresh.");
   }
-  const write = Boolean(options.write);
+  const readOnly = Boolean(options["read-only"]);
   const taskMetadata = buildTaskRunMetadata({
     prompt,
     resumeLast
@@ -795,13 +796,13 @@ async function handleTask(argv) {
     ensureCodexAvailable(cwd);
     requireTaskRequest(prompt, resumeLast);
 
-    const job = buildTaskJob(workspaceRoot, taskMetadata, write);
+    const job = buildTaskJob(workspaceRoot, taskMetadata, readOnly);
     const request = buildTaskRequest({
       cwd,
       model,
       effort,
       prompt,
-      write,
+      readOnly,
       resumeLast,
       jobId: job.id
     });
@@ -810,7 +811,7 @@ async function handleTask(argv) {
     return;
   }
 
-  const job = buildTaskJob(workspaceRoot, taskMetadata, write);
+  const job = buildTaskJob(workspaceRoot, taskMetadata, readOnly);
   await runForegroundCommand(
     job,
     (progress) =>
@@ -819,7 +820,7 @@ async function handleTask(argv) {
         model,
         effort,
         prompt,
-        write,
+        readOnly,
         resumeLast,
         jobId: job.id,
         onProgress: progress
@@ -1028,8 +1029,9 @@ async function handleCancel(argv) {
 }
 
 async function main() {
-  const [subcommand, ...argv] = process.argv.slice(2);
-  if (!subcommand || subcommand === "help" || subcommand === "--help") {
+  const args = process.argv.slice(2);
+  const [subcommand, ...argv] = args;
+  if (!subcommand || subcommand === "help" || args.includes("--help") || args.includes("-h")) {
     printUsage();
     return;
   }

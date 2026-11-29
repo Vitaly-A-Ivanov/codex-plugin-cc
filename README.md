@@ -139,6 +139,8 @@ Use it when you want Codex to:
 
 It supports `--background`, `--wait`, `--resume`, and `--fresh`. If you omit `--resume` and `--fresh`, the plugin can offer to continue the latest rescue thread for this repo.
 
+Tasks use the sandbox and approval settings from Codex's `config.toml` by default. Use `task --read-only` in the companion CLI to prevent file changes. The old `--write` option is accepted for compatibility and has no effect.
+
 Examples:
 
 ```bash
@@ -158,7 +160,8 @@ Ask Codex to redesign the database connection to be more resilient.
 
 **Notes:**
 
-- if you do not pass `--model` or `--effort`, Codex chooses its own defaults.
+- If you do not pass `--model` or `--effort`, Codex chooses its own defaults. Available effort levels depend on the model. Sol levels include `low`, `medium`, `high`, `xhigh`, `max`, and `ultra`.
+- The plugin checks the local model cache for supported effort levels. When it has no list for the request, it forwards a lowercase word for Codex to validate.
 - if you say `spark`, the plugin maps that to `gpt-5.3-codex-spark`
 - follow-up rescue requests can continue the latest Codex task in the repo
 
@@ -197,7 +200,7 @@ Use it to:
 ### `/codex:result`
 
 Shows the final stored Codex output for a finished job.
-When available, it also includes the Codex session ID so you can reopen that run directly in Codex with `codex resume <session-id>`.
+Task results include the Codex session ID and a `codex://threads/<id>` link when available.
 
 Examples:
 
@@ -287,9 +290,7 @@ Check out the Codex docs for more [configuration options](https://developers.ope
 
 ### Moving The Work Over To Codex
 
-Delegated tasks and any [stop gate](#what-does-the-review-gate-do) run can also be directly resumed inside Codex by running `codex resume` either with the specific session ID you received from running `/codex:result` or `/codex:status` or by selecting it from the list.
-
-This way you can review the Codex work or continue the work there.
+Open the chat link in a task result to continue in the Codex app. If the app says it is open in another app, wait for the job to finish or use Branch chat. You can also run `codex resume <session-id>` with the ID from `/codex:result` or `/codex:status`.
 
 ## FAQ
 
