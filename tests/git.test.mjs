@@ -40,7 +40,7 @@ test("resolveReviewTarget falls back to branch diff when repo is clean", () => {
   assert.match(context.content, /Branch Diff/);
 });
 
-test("default branch names with special characters are passed to git literally", () => {
+test("remote-only default branch names with special characters are passed to git literally", () => {
   const cwd = makeTempDir();
   const branchName = "main&branch-helper&x";
   const helperOutputPath = path.join(cwd, "branch-helper-output");
@@ -56,6 +56,7 @@ test("default branch names with special characters are passed to git literally",
     shell: false
   });
   run("git", ["checkout", "-b", "feature/test"], { cwd });
+  assert.equal(run("git", ["branch", "-D", branchName], { cwd, shell: false }).status, 0);
   fs.writeFileSync(path.join(cwd, "app.js"), "console.log('feature');\n");
   run("git", ["add", "app.js"], { cwd });
   run("git", ["commit", "-m", "feature"], { cwd });
@@ -134,6 +135,52 @@ test("resolveReviewTarget honors explicit base overrides", () => {
 
   assert.equal(target.mode, "branch");
   assert.equal(target.baseRef, "main");
+});
+
+test("resolveReviewTarget rejects a missing or non-commit base", () => {
+  const cwd = makeTempDir();
+  initGitRepo(cwd);
+  fs.writeFileSync(path.join(cwd, "app.js"), "initial");
+  run("git", ["add", "."], { cwd });
+  assert.equal(run("git", ["commit", "-m", "initial"], { cwd }).status, 0);
+
+  for (const base of ["missing-base", "HEAD:app.js"]) {
+    assert.throws(
+      () => resolveReviewTarget(cwd, { base }),
+      (error) => error.message.includes(base) && /does not resolve to a commit/.test(error.message)
+    );
+  }
+});
+
+test("explicit branch reviews skip working-tree reads and retain the selected base", (t) => {
+  const cwd = makeTempDir();
+  initGitRepo(cwd);
+  const originalSpawnSync = childProcess.spawnSync;
+  const commands = [];
+  assert.equal(run("git", ["commit", "--allow-empty", "-m", "base"], { cwd }).status, 0);
+  const base = run("git", ["rev-parse", "HEAD"], { cwd }).stdout.trim();
+  t.after(() => {
+    childProcess.spawnSync = originalSpawnSync;
+    syncBuiltinESMExports();
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+  childProcess.spawnSync = (command, args, options) => {
+    if (command === "git") commands.push(args[0]);
+    return originalSpawnSync(command, args, options);
+  };
+  syncBuiltinESMExports();
+
+  for (const options of [{ base: "main" }, { scope: "branch" }]) {
+    commands.length = 0;
+    const target = resolveReviewTarget(cwd, options);
+    assert.equal(target.mode, "branch");
+    assert.equal(target.baseCommit, base);
+    assert.equal(commands.some((command) => ["diff", "ls-files", "status"].includes(command)), false);
+  }
+
+  const target = resolveReviewTarget(cwd, { base: "main" });
+  assert.equal(run("git", ["commit", "--allow-empty", "-m", "advance main"], { cwd }).status, 0);
+  assert.equal(collectReviewContext(cwd, target).comparison.mergeBase, base);
 });
 
 test("resolveReviewTarget requires an explicit base when no default branch can be inferred", () => {

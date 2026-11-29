@@ -27,7 +27,7 @@ import {
 import { resolveClaudeSessionPath } from "./lib/claude-session-transfer.mjs";
 import { listSupportedEfforts } from "./lib/efforts.mjs";
 import { readStdinIfPiped } from "./lib/fs.mjs";
-import { collectReviewContext, ensureGitRepository, resolveReviewTarget } from "./lib/git.mjs";
+import { collectReviewContext, resolveReviewTarget } from "./lib/git.mjs";
 import { resolvePlanReviewPath } from "./lib/plan-review.mjs";
 import { binaryAvailable, getProcessLiveness, terminateProcessTree } from "./lib/process.mjs";
 import { loadPromptTemplate, interpolateTemplate } from "./lib/prompts.mjs";
@@ -293,7 +293,7 @@ function buildNativeReviewTarget(target) {
   }
 
   if (target.mode === "branch") {
-    return { type: "baseBranch", branch: target.baseRef };
+    return { type: "baseBranch", branch: target.nativeBaseRef };
   }
 
   return null;
@@ -401,12 +401,7 @@ async function resolveLatestTrackedTaskThread(cwd, options = {}) {
 async function executeReviewRun(request) {
   assertSubscriptionSignIn();
   ensureCodexAvailable(request.cwd);
-  ensureGitRepository(request.cwd);
-
-  const target = resolveReviewTarget(request.cwd, {
-    base: request.base,
-    scope: request.scope
-  });
+  const { target } = request;
   const focusText = request.focusText?.trim() ?? "";
   const reviewName = request.reviewName ?? "Review";
   if (reviewName === "Review") {
@@ -839,8 +834,7 @@ async function handleReviewCommand(argv, config) {
     (progress) =>
       executeReviewRun({
         cwd,
-        base: options.base,
-        scope: options.scope,
+        target,
         model,
         effort,
         focusText,

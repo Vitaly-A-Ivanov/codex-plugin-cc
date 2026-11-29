@@ -66,10 +66,9 @@ function measureCombinedGitOutputBytes(cwd, argSets, maxBytes) {
   return totalBytes;
 }
 
-function buildBranchComparison(cwd, baseRef, currentBranch) {
+function buildBranchComparison(cwd, baseCommit, currentBranch) {
   const headRef = currentBranch === "HEAD" ? "HEAD" : `refs/heads/${currentBranch}`;
   const headCommit = gitChecked(cwd, ["rev-parse", "--verify", "--end-of-options", `${headRef}^{commit}`]).stdout.trim();
-  const baseCommit = gitChecked(cwd, ["rev-parse", "--verify", "--end-of-options", `${baseRef}^{commit}`]).stdout.trim();
   const mergeBase = gitChecked(cwd, ["merge-base", headCommit, baseCommit]).stdout.trim();
   return {
     mergeBase,
@@ -95,12 +94,15 @@ export function getRepoRoot(cwd) {
   return gitChecked(cwd, ["rev-parse", "--show-toplevel"]).stdout.trim();
 }
 
-export function detectDefaultBranch(cwd) {
+function detectDefaultBranchTarget(cwd) {
   const symbolic = git(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD"]);
   if (symbolic.status === 0) {
     const remoteHead = symbolic.stdout.trim();
     if (remoteHead.startsWith("refs/remotes/origin/")) {
-      return remoteHead.replace("refs/remotes/origin/", "");
+      const baseRef = remoteHead.slice("refs/remotes/origin/".length);
+      const localRef = `refs/heads/${baseRef}`;
+      const local = git(cwd, ["show-ref", "--verify", "--quiet", localRef]);
+      return { baseRef, commitRef: local.status === 0 ? localRef : remoteHead };
     }
   }
 
@@ -108,15 +110,19 @@ export function detectDefaultBranch(cwd) {
   for (const candidate of candidates) {
     const local = git(cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${candidate}`]);
     if (local.status === 0) {
-      return candidate;
+      return { baseRef: candidate, commitRef: `refs/heads/${candidate}` };
     }
     const remote = git(cwd, ["show-ref", "--verify", "--quiet", `refs/remotes/origin/${candidate}`]);
     if (remote.status === 0) {
-      return `origin/${candidate}`;
+      return { baseRef: `origin/${candidate}`, commitRef: `refs/remotes/origin/${candidate}` };
     }
   }
 
   throw new Error("Unable to detect the repository default branch. Pass --base <ref> or use --scope working-tree.");
+}
+
+export function detectDefaultBranch(cwd) {
+  return detectDefaultBranchTarget(cwd).baseRef;
 }
 
 export function getCurrentBranch(cwd) {
@@ -136,61 +142,44 @@ export function getWorkingTreeState(cwd) {
   };
 }
 
+function resolveBaseCommit(cwd, ref, label = ref) {
+  const result = git(cwd, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]);
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`Review base "${label}" does not resolve to a commit in this repository.`);
+  return result.stdout.trim();
+}
+
 export function resolveReviewTarget(cwd, options = {}) {
   ensureGitRepository(cwd);
 
   const requestedScope = options.scope ?? "auto";
-  const baseRef = options.base ?? null;
-  const state = getWorkingTreeState(cwd);
-  const supportedScopes = new Set(["auto", "working-tree", "branch"]);
-
-  if (baseRef) {
-    return {
-      mode: "branch",
-      label: `branch diff against ${baseRef}`,
-      baseRef,
-      explicit: true
-    };
-  }
-
-  if (requestedScope === "working-tree") {
-    return {
-      mode: "working-tree",
-      label: "working tree diff",
-      explicit: true
-    };
-  }
-
-  if (!supportedScopes.has(requestedScope)) {
+  const base = options.base ?? undefined;
+  if (base === undefined && !["auto", "working-tree", "branch"].includes(requestedScope)) {
     throw new Error(
       `Unsupported review scope "${requestedScope}". Use one of: auto, working-tree, branch, or pass --base <ref>.`
     );
   }
 
-  if (requestedScope === "branch") {
-    const detectedBase = detectDefaultBranch(cwd);
-    return {
-      mode: "branch",
-      label: `branch diff against ${detectedBase}`,
-      baseRef: detectedBase,
-      explicit: true
-    };
-  }
-
-  if (state.isDirty) {
+  if (base === undefined && (requestedScope === "working-tree" ||
+      (requestedScope === "auto" && getWorkingTreeState(cwd).isDirty))) {
     return {
       mode: "working-tree",
       label: "working tree diff",
-      explicit: false
+      explicit: requestedScope === "working-tree"
     };
   }
 
-  const detectedBase = detectDefaultBranch(cwd);
+  const { baseRef, commitRef } = base === undefined
+    ? detectDefaultBranchTarget(cwd)
+    : { baseRef: base, commitRef: base };
+  const baseCommit = resolveBaseCommit(cwd, commitRef, baseRef);
   return {
     mode: "branch",
-    label: `branch diff against ${detectedBase}`,
-    baseRef: detectedBase,
-    explicit: false
+    label: `branch diff against ${baseRef}`,
+    baseRef,
+    baseCommit,
+    nativeBaseRef: commitRef.startsWith("-") ? baseCommit : commitRef,
+    explicit: base !== undefined || requestedScope === "branch"
   };
 }
 
@@ -325,7 +314,9 @@ export function collectReviewContext(cwd, target, options = {}) {
         diffBytes <= maxInlineDiffBytes);
     details = collectWorkingTreeContext(repoRoot, state, { includeDiff });
   } else {
-    const comparison = buildBranchComparison(repoRoot, target.baseRef, currentBranch);
+    const comparison = buildBranchComparison(
+      repoRoot, target.baseCommit ?? resolveBaseCommit(repoRoot, target.baseRef), currentBranch
+    );
     const fileCount = gitChecked(repoRoot, ["diff", "--name-only", comparison.commitRange]).stdout.trim().split("\n").filter(Boolean).length;
     diffBytes = measureGitOutputBytes(
       repoRoot,

@@ -687,6 +687,23 @@ test("task reports the actual Codex auth error when the run is rejected", () => 
   assert.match(result.stderr, /authentication expired; run codex login/);
 });
 
+test("review commands reject missing bases before starting Codex", () => {
+  const repo = makeTempDir();
+  const binDir = makeTempDir();
+  installFakeCodex(binDir);
+  initGitRepo(repo);
+  assert.equal(run("git", ["commit", "--allow-empty", "-m", "base"], { cwd: repo }).status, 0);
+  const env = buildEnv(binDir);
+
+  for (const command of ["review", "adversarial-review"]) {
+    const result = run("node", [SCRIPT, command, "--base", "missing-base"], { cwd: repo, env });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /Review base "missing-base" does not resolve to a commit/);
+    assert.equal(fs.existsSync(path.join(binDir, "fake-codex-state.json")), false);
+    assert.deepEqual(listJobs(repo), []);
+  }
+});
+
 test("review accepts the quoted raw argument style for built-in base-branch review", () => {
   const repo = makeTempDir();
   const binDir = makeTempDir();
