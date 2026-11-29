@@ -737,6 +737,7 @@ async function handleReviewCommand(argv, config) {
   const { options, positionals } = parseCommandInput(argv, {
     valueOptions: ["base", "scope", "model", "cwd"],
     booleanOptions: ["json", "background", "wait"],
+    stopAtFirstPositional: config.reviewName === "Adversarial Review",
     aliasMap: {
       m: "model"
     }
@@ -787,6 +788,7 @@ async function handleReview(argv) {
 async function handleTask(argv) {
   const { options, positionals } = parseCommandInput(argv, {
     valueOptions: ["model", "effort", "cwd", "prompt-file"],
+    stopAtFirstPositional: true,
     booleanOptions: ["json", "read-only", "write", "resume-last", "resume", "fresh", "background", "in-app"],
     aliasMap: {
       m: "model"
@@ -1082,7 +1084,8 @@ async function handleCancel(argv) {
 async function main() {
   const args = process.argv.slice(2);
   const [subcommand, ...argv] = args;
-  if (!subcommand || subcommand === "help" || args.includes("--help") || args.includes("-h")) {
+  const wantsHelp = normalizeArgv(argv).some((arg) => arg === "--help" || arg === "-h");
+  if (!subcommand || ["help", "--help", "-h"].includes(subcommand) || wantsHelp) {
     printUsage();
     return;
   }

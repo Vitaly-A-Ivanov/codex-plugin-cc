@@ -21,6 +21,7 @@ export function parseArgs(argv, config = {}) {
 
     if (!token.startsWith("-") || token === "-") {
       positionals.push(token);
+      passthrough = Boolean(config.stopAtFirstPositional);
       continue;
     }
 
@@ -46,6 +47,7 @@ export function parseArgs(argv, config = {}) {
       }
 
       positionals.push(token);
+      passthrough = Boolean(config.stopAtFirstPositional);
       continue;
     }
 
@@ -68,6 +70,7 @@ export function parseArgs(argv, config = {}) {
     }
 
     positionals.push(token);
+    passthrough = Boolean(config.stopAtFirstPositional);
   }
 
   return { options, positionals };

@@ -157,7 +157,7 @@ test("browser token stays out of background task output, status, result and job 
   installFakeCodex(binDir, "echo-browser-token");
   initGitRepo(repo);
   const { env, command } = browserFixture(binDir);
-  const cli = (...args) => run("node", [SCRIPT, ...args, "--json"], { cwd: repo, env });
+  const cli = (command, ...args) => run("node", [SCRIPT, command, "--json", ...args], { cwd: repo, env });
 
   const launched = cli("task", "--background", "x");
   assert.equal(launched.status, 0);
@@ -1294,7 +1294,7 @@ for (const { behavior, expectedStatus } of [
     installFakeCodex(binDir, behavior);
     initGitRepo(repo);
     const env = buildEnv(binDir);
-    const cli = (...args) => run("node", [SCRIPT, ...args, "--json"], { cwd: repo, env });
+    const cli = (command, ...args) => run("node", [SCRIPT, command, "--json", ...args], { cwd: repo, env });
 
     const launched = cli("task", "--background", "inspect the failing test");
     assert.equal(launched.status, 0, launched.stderr);
@@ -1383,7 +1383,7 @@ const records = [
 fs.writeFileSync(${JSON.stringify(sessionFile)}, records.map((record) => JSON.stringify(record)).join("\\n") + "\\n");
 `);
     env.CODEX_COMPANION_OPEN_COMMAND = openCommand;
-    const cli = (...args) => run("node", [SCRIPT, ...args, "--cwd", cwd], { cwd: binDir, env });
+    const cli = (command, ...args) => run("node", [SCRIPT, command, "--cwd", cwd, ...args], { cwd: binDir, env });
 
     const launched = cli("task", "--in-app", ...flags, "--json", prompt);
     assert.equal(launched.status, 0, launched.stderr);
