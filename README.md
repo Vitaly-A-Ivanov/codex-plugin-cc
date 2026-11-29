@@ -137,7 +137,9 @@ Use it when you want Codex to:
 > [!NOTE]
 > Depending on the task and the model you choose these tasks might take a long time and it's generally recommended to force the task to be in the background or move the agent to the background.
 
-It supports `--background`, `--wait`, `--resume`, and `--fresh`. If you omit `--resume` and `--fresh`, the plugin can offer to continue the latest rescue thread for this repo.
+It supports `--background`, `--wait`, `--resume`, `--resume-id <thread-id>`, and `--fresh`. Without a resume or fresh flag, the plugin can offer to continue the latest rescue thread for this repo.
+
+Use `/codex:rescue --resume-id <thread-id>` or `task --resume-id <thread-id>` to continue a specific Codex chat. Copy the Codex session ID from a result or status report. The flag cannot be combined with `--resume`, `--resume-last`, `--fresh`, or `--in-app`. Put flags before the prompt.
 
 Tasks use the sandbox and approval settings from Codex's `config.toml` by default. Use `task --read-only` in the companion CLI to prevent file changes in CLI jobs. The old `--write` option is accepted for compatibility and has no effect.
 

@@ -37,9 +37,10 @@ Forwarding rules:
 - Forward `--in-app` only when the user's request explicitly includes it. Pass it as a `task` flag and strip it from the task text.
 - When forwarding `--in-app`, omit `--read-only`, `--model` and `--effort`. The Codex app uses its own settings.
 - Treat `--resume` and `--fresh` as routing controls and do not include them in the task text you pass through.
+- Forward `--resume-id <thread-id>` before the prompt to continue that exact chat. Keep the flag and ID out of the prompt text.
 - `--resume` means add `--resume-last`.
 - `--fresh` means do not add `--resume-last`.
-- If the user is clearly asking to continue prior Codex work in this repository, such as "continue", "keep going", "resume", "apply the top fix", or "dig deeper", add `--resume-last` unless `--fresh` or `--in-app` is present.
+- If the user is clearly asking to continue prior Codex work in this repository, such as "continue", "keep going", "resume", "apply the top fix", or "dig deeper", add `--resume-last` unless the request includes `--resume-id`, `--fresh`, or `--in-app`.
 - Otherwise forward the task as a fresh `task` run.
 - Preserve the user's task text as-is apart from stripping routing flags.
 - Return the stdout of the `codex-companion` command exactly as-is.

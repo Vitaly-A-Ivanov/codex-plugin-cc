@@ -33,10 +33,11 @@ Command selection:
 - When forwarding `--in-app`, omit `--read-only`, `--model` and `--effort`. The Codex app uses its own settings.
 - If the forwarded request includes `--resume`, strip that token from the task text and add `--resume-last`.
 - If the forwarded request includes `--fresh`, strip that token from the task text and do not add `--resume-last`.
+- Forward `--resume-id <thread-id>` before the prompt to continue that exact chat. Keep the flag and ID out of the prompt text.
 - `--resume`: always use `task --resume-last`, even if the request text is ambiguous.
 - `--fresh`: always use a fresh `task` run, even if the request sounds like a follow-up.
 - Supported `--effort` levels depend on the model. Sol's levels include low, medium, high, xhigh, max, ultra.
-- Use `task --resume-last` for "keep going", "resume", "apply the top fix", or "dig deeper" after a previous rescue run unless the request includes `--fresh` or `--in-app`.
+- Use `task --resume-last` for "keep going", "resume", "apply the top fix", or "dig deeper" after a previous rescue run unless the request includes `--resume-id`, `--fresh`, or `--in-app`.
 
 Safety rules:
 - Preserve the user's task text as-is apart from stripping routing flags.

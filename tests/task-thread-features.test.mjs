@@ -5,9 +5,13 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { buildEnv, installFakeCodex, shutdownTestBroker } from "./fake-codex-fixture.mjs";
-import { initGitRepo, makeTempDir, run } from "./helpers.mjs";
+import { clearClaudeSessionEnv, initGitRepo, makeTempDir, run } from "./helpers.mjs";
+
+import { upsertJob } from "../plugins/codex/scripts/lib/state.mjs";
 
 const SCRIPT = fileURLToPath(new URL("../plugins/codex/scripts/codex-companion.mjs", import.meta.url));
+
+test.before(() => clearClaudeSessionEnv(process.env));
 
 function setUp(t, behavior) {
   const repo = makeTempDir();
@@ -69,5 +73,60 @@ test("help inside a raw prompt prints usage before starting a job", (t) => {
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /^Usage:/);
     assert.equal(fakeState(), null);
+  }
+});
+
+test("task resumes the exact thread in the background and forwards its options", (t) => {
+  const { command, fakeState } = setUp(t);
+  assert.equal(command("task", "first chat").status, 0);
+  const threadId = fakeState().lastTurnStart.threadId;
+  assert.equal(command("task", "second chat").status, 0);
+  assert.notEqual(fakeState().lastTurnStart.threadId, threadId);
+
+  const launch = command("task", "--background", "--json", "--resume-id", threadId,
+    "--read-only", "--model", "gpt-6.2-sol", "--effort", "high", "follow up");
+  assert.equal(launch.status, 0, launch.stderr);
+  const { jobId } = JSON.parse(launch.stdout);
+  const status = command("status", jobId, "--wait", "--json", "--poll-interval-ms", "50", "--timeout-ms", "10000");
+  assert.equal(status.status, 0, status.stderr);
+  const job = JSON.parse(status.stdout).job;
+  assert.equal(job.status, "completed", job.errorMessage);
+  const state = fakeState();
+  assert.equal(state.lastThreadResumeParams.threadId, threadId);
+  assert.equal(state.lastThreadResumeParams.sandbox, "read-only");
+  assert.equal(state.lastTurnStart.threadId, threadId);
+  assert.equal(state.lastTurnStart.model, "gpt-6.2-sol");
+  assert.equal(state.lastTurnStart.effort, "high");
+  assert.equal(state.lastTurnStart.prompt, "follow up");
+});
+
+test("task rejects conflicts with --resume-id before starting Codex", (t) => {
+  const { command, fakeState } = setUp(t);
+  for (const flag of ["--resume-last", "--resume", "--fresh", "--in-app"]) {
+    const result = command("task", "--resume-id", "thr_1", flag, "follow up");
+    assert.notEqual(result.status, 0);
+    assert.ok(result.stderr.includes("--resume-id") && result.stderr.includes(flag), result.stderr);
+    assert.equal(fakeState(), null);
+  }
+});
+
+test("task reports Codex's error for an unknown --resume-id", (t) => {
+  const { command } = setUp(t);
+  const result = command("task", "--resume-id", "unknown-chat");
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /unknown thread unknown-chat/);
+});
+
+test("task refuses to resume a thread another job in the repo is using", (t) => {
+  const { command, fakeState, repo } = setUp(t);
+  assert.equal(command("task", "first chat").status, 0);
+  const threadId = fakeState().lastTurnStart.threadId;
+  upsertJob(repo, { id: "other-job", sessionId: "other-session", status: "running", pid: process.pid, threadId });
+
+  for (const flags of [[], ["--background"]]) {
+    const result = command("task", ...flags, "--resume-id", threadId, "follow up");
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /other-job/);
+    assert.equal(fakeState().lastThreadResumeParams, undefined);
   }
 });

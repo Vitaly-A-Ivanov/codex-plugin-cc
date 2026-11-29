@@ -36,6 +36,7 @@ import {
   getConfig,
   listJobs,
   setConfig,
+  updateState,
   upsertJob,
   writeJobFile
 } from "./lib/state.mjs";
@@ -84,7 +85,7 @@ function printUsage() {
       "  node scripts/codex-companion.mjs setup [--browser-command <path> --browser-token-file <path> | --disable-browser]",
       "  node scripts/codex-companion.mjs review [--wait|--background] [--base <ref>] [--scope <auto|working-tree|branch>]",
       "  node scripts/codex-companion.mjs adversarial-review [--wait|--background] [--base <ref>] [--scope <auto|working-tree|branch>] [focus text]",
-      "  node scripts/codex-companion.mjs task [--background] [--read-only] [--in-app|--resume-last|--resume|--fresh] [--model <model|spark>] [--effort <level>] [prompt]",
+      "  node scripts/codex-companion.mjs task [--background] [--read-only] [--in-app|--resume-last|--resume|--resume-id <thread-id>|--fresh] [--model <model|spark>] [--effort <level>] [prompt]",
       "  node scripts/codex-companion.mjs transfer [--source <claude-jsonl>] [--json]",
       "  node scripts/codex-companion.mjs status [job-id] [--all] [--json]",
       "  node scripts/codex-companion.mjs result [job-id] [--json]",
@@ -354,6 +355,17 @@ async function waitForSingleJobSnapshot(cwd, reference, options = {}) {
   };
 }
 
+function assertResumeThreadIdle(jobs, threadId, excludeJobId) {
+  const activeJob = jobs.find((job) =>
+    job.id !== excludeJobId &&
+    isActiveJobStatus(job.status) &&
+    (job.threadId === threadId || job.resumeThreadId === threadId)
+  );
+  if (activeJob) {
+    throw new Error(`Thread ${threadId} has an active job ${activeJob.id}. Use /codex:status before resuming it.`);
+  }
+}
+
 async function resolveLatestTrackedTaskThread(cwd, options = {}) {
   const workspaceRoot = resolveWorkspaceRoot(cwd);
   const sessionId = getCurrentClaudeSessionId();
@@ -490,10 +502,10 @@ async function executeTaskRun(request) {
 
   const taskMetadata = buildTaskRunMetadata({
     prompt: request.prompt,
-    resumeLast: request.resumeLast
+    resuming: request.resumeLast || Boolean(request.resumeThreadId)
   });
 
-  let resumeThreadId = null;
+  let resumeThreadId = request.resumeThreadId ?? null;
   if (request.resumeLast) {
     const latestThread = await resolveLatestTrackedTaskThread(workspaceRoot, {
       excludeJobId: request.jobId
@@ -504,8 +516,18 @@ async function executeTaskRun(request) {
     resumeThreadId = latestThread.id;
   }
 
+  if (resumeThreadId) {
+    updateState(workspaceRoot, ({ jobs }) => {
+      assertResumeThreadIdle(jobs, resumeThreadId, request.jobId);
+      const job = jobs.find(({ id }) => id === request.jobId);
+      if (job) {
+        job.resumeThreadId = resumeThreadId;
+      }
+    });
+  }
+
   if (!request.prompt && !resumeThreadId) {
-    throw new Error("Provide a prompt, a prompt file, piped stdin, or use --resume-last.");
+    throw new Error("Provide a prompt, a prompt file, piped stdin, or use --resume-last or --resume-id.");
   }
 
   const result = await runAppServerTurn(workspaceRoot, {
@@ -559,16 +581,16 @@ function buildReviewJobMetadata(reviewName, target) {
   };
 }
 
-function buildTaskRunMetadata({ prompt, resumeLast = false }) {
-  if (!resumeLast && String(prompt ?? "").includes(STOP_REVIEW_TASK_MARKER)) {
+function buildTaskRunMetadata({ prompt, resuming = false }) {
+  if (!resuming && String(prompt ?? "").includes(STOP_REVIEW_TASK_MARKER)) {
     return {
       title: "Codex Stop Gate Review",
       summary: "Stop-gate review of previous Claude turn"
     };
   }
 
-  const title = resumeLast ? "Codex Resume" : "Codex Task";
-  const fallbackSummary = resumeLast ? DEFAULT_CONTINUE_PROMPT : "Task";
+  const title = resuming ? "Codex Resume" : "Codex Task";
+  const fallbackSummary = resuming ? DEFAULT_CONTINUE_PROMPT : "Task";
   return {
     title,
     summary: shorten(prompt || fallbackSummary)
@@ -624,7 +646,7 @@ function buildTaskJob(workspaceRoot, taskMetadata, readOnly, inApp = false) {
   });
 }
 
-function buildTaskRequest({ cwd, model, effort, prompt, readOnly, resumeLast, jobId, inApp }) {
+function buildTaskRequest({ cwd, model, effort, prompt, readOnly, resumeLast, resumeThreadId, jobId, inApp }) {
   return {
     cwd,
     model,
@@ -632,6 +654,7 @@ function buildTaskRequest({ cwd, model, effort, prompt, readOnly, resumeLast, jo
     prompt,
     readOnly,
     resumeLast,
+    resumeThreadId,
     jobId,
     ...(inApp ? { inApp } : {})
   };
@@ -673,9 +696,9 @@ function readTaskPrompt(cwd, options, positionals) {
   return positionalPrompt || readStdinIfPiped();
 }
 
-function requireTaskRequest(prompt, resumeLast) {
-  if (!prompt && !resumeLast) {
-    throw new Error("Provide a prompt, a prompt file, piped stdin, or use --resume-last.");
+function requireTaskRequest(prompt, resuming) {
+  if (!prompt && !resuming) {
+    throw new Error("Provide a prompt, a prompt file, piped stdin, or use --resume-last or --resume-id.");
   }
 }
 
@@ -787,13 +810,24 @@ async function handleReview(argv) {
 
 async function handleTask(argv) {
   const { options, positionals } = parseCommandInput(argv, {
-    valueOptions: ["model", "effort", "cwd", "prompt-file"],
+    valueOptions: ["model", "effort", "cwd", "prompt-file", "resume-id"],
     stopAtFirstPositional: true,
     booleanOptions: ["json", "read-only", "write", "resume-last", "resume", "fresh", "background", "in-app"],
     aliasMap: {
       m: "model"
     }
   });
+
+  const resumeThreadId = options["resume-id"]?.trim() ?? null;
+  if (options["resume-id"] !== undefined && (!resumeThreadId || resumeThreadId.startsWith("-"))) {
+    throw new Error("--resume-id requires a thread ID.");
+  }
+  if (resumeThreadId) {
+    const conflict = ["resume-last", "resume", "fresh", "in-app"].find((flag) => options[flag]);
+    if (conflict) {
+      throw new Error(`--resume-id cannot be combined with --${conflict}.`);
+    }
+  }
 
   const inApp = Boolean(options["in-app"]);
   if (inApp && ["read-only", "model", "effort"].some((flag) => Object.hasOwn(options, flag))) {
@@ -814,18 +848,20 @@ async function handleTask(argv) {
   if (resumeLast && fresh) {
     throw new Error("Choose either --resume/--resume-last or --fresh.");
   }
+  if (resumeThreadId) {
+    assertResumeThreadIdle(listJobs(workspaceRoot), resumeThreadId);
+  }
+
   const readOnly = Boolean(options["read-only"]);
-  const taskMetadata = buildTaskRunMetadata({
-    prompt,
-    resumeLast
-  });
+  const resuming = resumeLast || Boolean(resumeThreadId);
+  const taskMetadata = buildTaskRunMetadata({ prompt, resuming });
 
   if (options.background || inApp) {
     assertSubscriptionSignIn();
     if (!inApp) {
       ensureCodexAvailable(cwd);
     }
-    requireTaskRequest(prompt, resumeLast);
+    requireTaskRequest(prompt, resuming);
 
     const job = buildTaskJob(workspaceRoot, taskMetadata, readOnly, inApp);
     const request = buildTaskRequest({
@@ -835,6 +871,7 @@ async function handleTask(argv) {
       prompt,
       readOnly,
       resumeLast,
+      resumeThreadId,
       jobId: job.id,
       inApp
     });
@@ -854,6 +891,7 @@ async function handleTask(argv) {
         prompt,
         readOnly,
         resumeLast,
+        resumeThreadId,
         jobId: job.id,
         onProgress: progress
       }),
