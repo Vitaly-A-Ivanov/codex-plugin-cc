@@ -27,7 +27,10 @@ const readline = require("node:readline");
 	}
 
 function saveState(state) {
-  fs.writeFileSync(STATE_PATH, JSON.stringify(state, null, 2));
+  // Cleanup can write after the companion has returned and tests are reading.
+  const temporary = STATE_PATH + "." + process.pid + ".tmp";
+  fs.writeFileSync(temporary, JSON.stringify(state, null, 2));
+  fs.renameSync(temporary, STATE_PATH);
 }
 
 function requiresExperimental(field, message, state) {
@@ -376,23 +379,53 @@ rl.on("line", (line) => {
         state.lastThreadResumeParams = message.params;
         state.threadResumes = (state.threadResumes || 0) + 1;
         const usesOldSandbox = BEHAVIOR === "sticky-sandbox" ||
-          (BEHAVIOR === "loaded-sandbox" && state.lastUnsubscribedThreadId !== thread.id);
+          (BEHAVIOR === "loaded-sandbox" && state.reloadedSandboxThreadId !== thread.id);
         const sandbox = BEHAVIOR === "missing-sandbox" ? {} : {
           sandbox: usesOldSandbox
             ? { type: "workspaceWrite" }
             : { type: "readOnly", access: { type: "fullAccess" }, networkAccess: false }
         };
         state.lastResumedSandbox = sandbox.sandbox?.type ?? null;
+        if (BEHAVIOR === "subscription-race") {
+          state.subscribedThreads = [...new Set([...(state.subscribedThreads || []), thread.id])];
+          (state.subscriptionEvents ||= []).push("resume");
+        }
         saveState(state);
         send({ id: message.id, result: { thread: buildThread(thread), ...buildThreadSelection(message.params), modelProvider: "openai", serviceTier: null, cwd: thread.cwd, approvalPolicy: "never", ...sandbox } });
         break;
       }
 
       case "thread/unsubscribe": {
-        state.threadUnsubscribes = (state.threadUnsubscribes || 0) + 1;
-        state.lastUnsubscribedThreadId = message.params.threadId;
+        const threadId = message.params.threadId;
+        (state.unsubscribeRequests ||= []).push(threadId);
         saveState(state);
-        send({ id: message.id, result: { status: "unsubscribed" } });
+        const finish = () => {
+          const current = loadState();
+          current.threadUnsubscribes = (current.threadUnsubscribes || 0) + 1;
+          current.lastUnsubscribedThreadId = threadId;
+          // Model a runtime that stays loaded between tasks and reloads when
+          // the client explicitly unsubscribes after seeing a sandbox mismatch.
+          if (BEHAVIOR === "loaded-sandbox" && current.lastThreadResumeParams?.threadId === threadId &&
+              current.lastThreadResumeParams.sandbox && current.lastResumedSandbox === "workspaceWrite") {
+            current.reloadedSandboxThreadId = threadId;
+          }
+          if (BEHAVIOR === "subscription-race") {
+            current.subscribedThreads = (current.subscribedThreads || []).filter((id) => id !== threadId);
+            (current.subscriptionEvents ||= []).push("unsubscribe");
+          }
+          saveState(current);
+          send({ id: message.id, result: { status: "unsubscribed" } });
+        };
+        if (BEHAVIOR === "subscription-race" && !fs.existsSync(STATE_PATH + ".release")) {
+          const timer = setInterval(() => {
+            if (!fs.existsSync(STATE_PATH + ".release")) return;
+            clearInterval(timer);
+            finish();
+          }, 20);
+          timer.unref();
+        } else {
+          finish();
+        }
         break;
       }
 

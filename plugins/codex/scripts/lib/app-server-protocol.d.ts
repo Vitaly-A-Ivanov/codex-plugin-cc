@@ -13,6 +13,8 @@ import type {
   ReviewTarget,
   Thread,
   ThreadItem,
+  ThreadForkParams,
+  ThreadForkResponse,
   ThreadListParams,
   ThreadListResponse,
   ThreadResumeParams as RawThreadResumeParams,
@@ -63,6 +65,7 @@ export interface AppServerMethodMap {
   initialize: { params: InitializeParams; result: InitializeResponse };
   "externalAgentConfig/import": { params: ExternalAgentConfigImportParams; result: ExternalAgentConfigImportResponse };
   "thread/start": { params: ThreadStartParams; result: ThreadStartResponse };
+  "thread/fork": { params: ThreadForkParams; result: ThreadForkResponse };
   "thread/resume": { params: ThreadResumeParams; result: ThreadResumeResponse };
   "thread/unsubscribe": { params: ThreadUnsubscribeParams; result: ThreadUnsubscribeResponse };
   "thread/name/set": { params: ThreadSetNameParams; result: ThreadSetNameResponse };

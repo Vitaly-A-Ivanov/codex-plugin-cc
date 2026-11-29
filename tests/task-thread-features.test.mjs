@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { buildEnv, installFakeCodex, shutdownTestBroker } from "./fake-codex-fixture.mjs";
@@ -141,7 +142,7 @@ for (const { behavior, flags, resumes, unsubscribes, fails } of [
   { behavior: "sticky-sandbox", flags: ["--read-only"], resumes: 2, unsubscribes: 1, fails: true },
   { behavior: "missing-sandbox", flags: ["--read-only"], resumes: 1, unsubscribes: 0 }
 ]) {
-  test(`resume handles ${behavior} with ${flags.join(" ") || "config defaults"}`, (t) => {
+  test(`resume handles ${behavior} with ${flags.join(" ") || "config defaults"}`, async (t) => {
     const { command, fakeState } = setUp(t, behavior);
     const start = command("task", "initial task");
     assert.equal(start.status, 0, start.stderr);
@@ -154,16 +155,24 @@ for (const { behavior, flags, resumes, unsubscribes, fails } of [
       assert.equal(result.status, 0, result.stderr);
     }
 
-    const state = fakeState();
+    // Both task sockets release their subscription on close, in addition to
+    // any unsubscribe the client sends while reloading the configured sandbox.
+    const expectedUnsubscribes = unsubscribes + 2;
+    const deadline = Date.now() + 3000;
+    let state;
+    do {
+      state = fakeState();
+      if (state?.threadUnsubscribes === expectedUnsubscribes) break;
+      await delay(20);
+    } while (Date.now() < deadline);
+
     assert.equal(state.appServerStarts, before.appServerStarts);
     assert.equal(state.threadResumes, resumes);
-    assert.equal(state.threadUnsubscribes ?? 0, unsubscribes);
+    assert.equal(state.threadUnsubscribes, expectedUnsubscribes);
     assert.equal(state.lastThreadResumeParams.sandbox, flags.length ? "read-only" : null);
     const expectedSandbox = behavior === "missing-sandbox" ? null : fails || !flags.length ? "workspaceWrite" : "readOnly";
     assert.equal(state.lastResumedSandbox, expectedSandbox);
-    if (unsubscribes) {
-      assert.equal(state.lastUnsubscribedThreadId, before.lastTurnStart.threadId);
-    }
+    assert.equal(state.lastUnsubscribedThreadId, before.lastTurnStart.threadId);
     assert.equal(state.lastTurnStart.prompt, fails ? "initial task" : "follow-up task");
   });
 }

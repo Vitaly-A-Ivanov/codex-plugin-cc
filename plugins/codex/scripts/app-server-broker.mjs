@@ -7,6 +7,7 @@ import process from "node:process";
 
 import { parseArgs } from "./lib/args.mjs";
 import { BROKER_BUSY_RPC_CODE, CodexAppServerClient } from "./lib/app-server.mjs";
+import { createBrokerSubscriptions } from "./lib/broker-subscriptions.mjs";
 import { parseBrokerEndpoint } from "./lib/broker-endpoint.mjs";
 import { clearBrokerSession, getBrokerIdleMs, loadBrokerSession, teardownBrokerSession } from "./lib/broker-lifecycle.mjs";
 
@@ -81,11 +82,13 @@ async function main() {
   let shuttingDown = false;
   const idleMs = getBrokerIdleMs();
   const sockets = new Set();
+  const requestSockets = new Set();
+  const subscriptions = createBrokerSubscriptions(appClient, updateIdleTimer);
 
   function updateIdleTimer() {
     clearTimeout(idleTimer);
     idleTimer = null;
-    if (!shuttingDown && sockets.size === 0 && pendingRequests === 0 && !activeStream) {
+    if (!shuttingDown && sockets.size === 0 && pendingRequests === 0 && !activeStream && !subscriptions.busy) {
       idleTimer = setTimeout(shutdown, idleMs);
     }
   }
@@ -95,13 +98,18 @@ async function main() {
     if (activeRequestSocket === socket) {
       activeRequestSocket = null;
     }
-    if (activeStream?.socket === socket) {
-      activeStream.socket = null;
-    }
+    releaseDisconnectedSocket(socket);
     updateIdleTimer();
   }
 
+  function releaseDisconnectedSocket(socket) {
+    if (!shuttingDown && !sockets.has(socket) && !requestSockets.has(socket) && activeStream?.socket !== socket) {
+      subscriptions.release(socket);
+    }
+  }
+
   function routeNotification(message) {
+    subscriptions.observe(message);
     const target = activeRequestSocket ?? activeStream?.socket;
     if (target) send(target, message);
     const terminalError = message.method === "error" && message.params?.willRetry === false &&
@@ -111,7 +119,9 @@ async function main() {
     // The response and completion can arrive in the same read from Codex.
     startingStreamCompletions?.push(message.params);
     if (activeStream && completesStream(message.params, activeStream)) {
+      const { socket } = activeStream;
       activeStream = null;
+      releaseDisconnectedSocket(socket);
       updateIdleTimer();
     }
   }
@@ -148,8 +158,9 @@ async function main() {
     updateIdleTimer();
     socket.setEncoding("utf8");
     let buffer = "";
+    let lastRequest = null;
 
-    socket.on("data", async (chunk) => {
+    socket.on("data", (chunk) => {
       buffer += chunk;
       let newlineIndex = buffer.indexOf("\n");
       while (newlineIndex !== -1) {
@@ -187,7 +198,7 @@ async function main() {
         }
 
         if (message.id !== undefined && message.method === "broker/shutdown") {
-          if (sockets.size > 1 || pendingRequests > 0 || activeStream) {
+          if (sockets.size > 1 || pendingRequests > 0 || activeStream || subscriptions.busy) {
             send(socket, {
               id: message.id,
               error: buildJsonRpcError(BROKER_BUSY_RPC_CODE, "Shared Codex broker is busy.")
@@ -195,7 +206,7 @@ async function main() {
             continue;
           }
           send(socket, { id: message.id, result: {} });
-          await shutdown();
+          void shutdown();
           return;
         }
 
@@ -207,56 +218,70 @@ async function main() {
           continue;
         }
 
-        const isStreaming = STREAMING_METHODS.has(message.method);
-        const allowInterruptDuringActiveStream =
-          isInterruptRequest(message) && activeStream && activeStream.socket !== socket && pendingRequests === 0;
-
-        if (
-          ((pendingRequests > 0 && activeRequestSocket !== socket) ||
-            (isStreaming && startingStreamCompletions) ||
-            (activeStream && (activeStream.socket !== socket || isStreaming))) &&
-          !allowInterruptDuringActiveStream
-        ) {
-          send(socket, {
-            id: message.id,
-            error: buildJsonRpcError(BROKER_BUSY_RPC_CODE, "Shared Codex broker is busy.")
-          });
-          continue;
-        }
-
-        if (isStreaming) startingStreamCompletions = [];
-        if (!allowInterruptDuringActiveStream) activeRequestSocket = socket;
-        pendingRequests += 1;
-
-        try {
-          const result = await appClient.request(message.method, message.params ?? {});
-          send(socket, { id: message.id, result });
-          const turnStatus = result.turn?.status;
-          if (isStreaming && (!turnStatus || turnStatus === "inProgress")) {
-            const stream = {
-              socket: sockets.has(socket) ? socket : null,
-              threadIds: buildStreamThreadIds(message.method, message.params ?? {}, result),
-              turnId: result.turn?.id
-            };
-            if (!startingStreamCompletions.some((params) => completesStream(params, stream))) activeStream = stream;
-          }
-        } catch (error) {
-          send(socket, {
-            id: message.id,
-            error: buildJsonRpcError(error.rpcCode ?? -32000, error.message)
-          });
-        } finally {
-          pendingRequests -= 1;
-          if (pendingRequests === 0) activeRequestSocket = null;
-          if (isStreaming) startingStreamCompletions = null;
-          updateIdleTimer();
-        }
+        // Serialize requests from each socket, while handling broker control
+        // messages immediately even if the socket has a request in progress.
+        const request = lastRequest
+          ? lastRequest.then(() => forwardRequest(socket, message))
+          : forwardRequest(socket, message);
+        lastRequest = request;
+        void request.finally(() => { if (lastRequest === request) lastRequest = null; });
       }
     });
 
     socket.on("close", () => removeSocket(socket));
     socket.on("error", () => socket.destroy());
   });
+
+  async function forwardRequest(socket, message) {
+    if (shuttingDown || !sockets.has(socket)) return;
+    const isStreaming = STREAMING_METHODS.has(message.method);
+    const allowInterruptDuringActiveStream =
+      isInterruptRequest(message) && activeStream && activeStream.socket !== socket && pendingRequests === 0;
+
+    if (
+      ((pendingRequests > 0 && activeRequestSocket !== socket) ||
+        (isStreaming && startingStreamCompletions) ||
+        (activeStream && (activeStream.socket !== socket || isStreaming))) &&
+      !allowInterruptDuringActiveStream
+    ) {
+      send(socket, {
+        id: message.id,
+        error: buildJsonRpcError(BROKER_BUSY_RPC_CODE, "Shared Codex broker is busy.")
+      });
+      return;
+    }
+
+    if (isStreaming) startingStreamCompletions = [];
+    if (!allowInterruptDuringActiveStream) activeRequestSocket = socket;
+    pendingRequests += 1;
+    requestSockets.add(socket);
+
+    try {
+      const result = await subscriptions.request(socket, message.method, message.params ?? {});
+      send(socket, { id: message.id, result });
+      const turnStatus = result.turn?.status;
+      if (isStreaming && (!turnStatus || turnStatus === "inProgress")) {
+        const stream = {
+          socket,
+          threadIds: buildStreamThreadIds(message.method, message.params ?? {}, result),
+          turnId: result.turn?.id
+        };
+        if (!startingStreamCompletions.some((params) => completesStream(params, stream))) activeStream = stream;
+      }
+    } catch (error) {
+      send(socket, {
+        id: message.id,
+        error: buildJsonRpcError(error.rpcCode ?? -32000, error.message)
+      });
+    } finally {
+      pendingRequests -= 1;
+      requestSockets.delete(socket);
+      if (pendingRequests === 0) activeRequestSocket = null;
+      if (isStreaming) startingStreamCompletions = null;
+      releaseDisconnectedSocket(socket);
+      updateIdleTimer();
+    }
+  }
 
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);
