@@ -6,7 +6,13 @@ user-invocable: false
 
 # Codex Runtime
 
-Use this skill only inside the `codex:codex-rescue` subagent.
+Use this skill inside the `codex:codex-rescue` and `codex:codex-reviewer` subagents.
+
+For `codex:codex-reviewer`, follow the agent's read-only review instructions. Call
+`review` once, or `adversarial-review` once for focused or adversarial requests.
+Return the command output verbatim.
+
+The following task instructions apply to `codex:codex-rescue`.
 
 Primary helper:
 - `node "${CLAUDE_PLUGIN_ROOT}/scripts/codex-companion.mjs" task "<raw arguments>"`

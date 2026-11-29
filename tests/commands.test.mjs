@@ -261,3 +261,23 @@ test("setup command can offer Codex install and still points users to codex logi
   assert.match(readme, /\/codex:setup --enable-review-gate/);
   assert.match(readme, /\/codex:setup --disable-review-gate/);
 });
+
+test("reviewer agent launches one read-only review and forwards the output", () => {
+  const agent = read("agents/codex-reviewer.md");
+  assert.match(agent, /^name: codex-reviewer$/m);
+  assert.match(agent, /^tools: Bash$/m);
+  assert.match(agent, /exactly one `Bash` call/i);
+  assert.match(agent, /codex-companion\.mjs" review/);
+  assert.match(agent, /codex-companion\.mjs" adversarial-review/);
+  assert.match(agent, /focus text or asks to challenge a design/i);
+  assert.match(agent, /Never invoke `task` or any write-capable command/i);
+  for (const flag of ["base", "scope", "model", "cwd", "background", "wait"]) {
+    assert.ok(agent.includes(`\`--${flag}\``), flag);
+  }
+  assert.match(agent, /Forward `--effort` only for adversarial review/i);
+  assert.match(agent, /Add `--no-browser` unless the request asks to use the browser/i);
+  assert.match(agent, /Put all flags before any focus text/i);
+  assert.match(agent, /Return the command output verbatim/i);
+  assert.match(read("skills/codex-cli-runtime/SKILL.md"), /codex:codex-reviewer/);
+  assert.match(fs.readFileSync(path.join(ROOT, "README.md"), "utf8"), /subagent_type: "codex:codex-reviewer"/);
+});

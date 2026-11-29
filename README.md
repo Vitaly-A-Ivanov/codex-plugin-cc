@@ -64,7 +64,7 @@ If Codex is installed but not logged in yet, run:
 After install, you should see:
 
 - the slash commands listed below
-- the `codex:codex-rescue` subagent in `/agents`
+- the `codex:codex-rescue` and `codex:codex-reviewer` subagents in `/agents`
 
 One simple first run is:
 
@@ -125,6 +125,16 @@ Examples:
 ```
 
 Codex first investigates in a read-only turn, then gives the verdict and findings in a second turn on the same thread. If the investigation fails, the command reports the error.
+
+### `codex:codex-reviewer`
+
+Claude can launch a read-only review with the Agent tool.
+
+```typescript
+Agent({ subagent_type: "codex:codex-reviewer", prompt: "Review the working tree with --background" })
+```
+
+The agent runs one companion command and returns its output verbatim. A request with focus text or a design challenge uses adversarial review. The browser is off unless requested. The agent accepts `--base`, `--scope`, `--model`, `--cwd`, and `--background` or `--wait`. Use `--effort` with adversarial review.
 
 ### `/codex:review-plan`
 
