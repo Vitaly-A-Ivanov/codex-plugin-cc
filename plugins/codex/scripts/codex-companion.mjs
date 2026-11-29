@@ -263,10 +263,9 @@ async function handleSetup(argv) {
   outputResult(options.json ? finalReport : renderSetupReport(finalReport), options.json);
 }
 
-function buildAdversarialReviewPrompt(context, focusText) {
-  const template = loadPromptTemplate(ROOT_DIR, "adversarial-review");
+function buildAdversarialInvestigationPrompt(context, focusText) {
+  const template = loadPromptTemplate(ROOT_DIR, "adversarial-review-investigate");
   return interpolateTemplate(template, {
-    REVIEW_KIND: "Adversarial Review",
     TARGET_LABEL: context.target.label,
     USER_FOCUS: focusText || "No extra focus provided.",
     REVIEW_COLLECTION_GUIDANCE: context.collectionGuidance,
@@ -448,9 +447,9 @@ async function executeReviewRun(request) {
   }
 
   const context = collectReviewContext(request.cwd, target);
-  const prompt = buildAdversarialReviewPrompt(context, focusText);
   const result = await runAppServerTurn(context.repoRoot, {
-    prompt,
+    investigationPrompt: buildAdversarialInvestigationPrompt(context, focusText),
+    prompt: loadPromptTemplate(ROOT_DIR, "adversarial-review-finalize"),
     model: request.model,
     noBrowser: request.noBrowser,
     sandbox: "read-only",
@@ -459,9 +458,11 @@ async function executeReviewRun(request) {
     jobId: request.jobId,
     onProgress: request.onProgress
   });
-  const parsed = parseStructuredOutput(result.finalMessage, {
+  const failureMessage = result.error?.message || result.stderr ||
+    `Investigation turn ${result.turn?.status ?? "failed"}.`;
+  const parsed = parseStructuredOutput(result.investigationFailed ? "" : result.finalMessage, {
     status: result.status,
-    failureMessage: result.error?.message ?? result.stderr
+    failureMessage: result.investigationFailed ? failureMessage : result.error?.message ?? result.stderr
   });
   const payload = {
     review: reviewName,
@@ -485,17 +486,20 @@ async function executeReviewRun(request) {
     reasoningSummary: result.reasoningSummary
   };
 
+  const rendered = result.investigationFailed
+    ? `# Codex ${reviewName}\n\nInvestigation failed: ${failureMessage}\n`
+    : renderReviewResult(parsed, {
+        reviewLabel: reviewName,
+        targetLabel: context.target.label,
+        reasoningSummary: result.reasoningSummary
+      });
   return {
     exitStatus: result.status,
     selection: result.selection,
     threadId: result.threadId,
     turnId: result.turnId,
     payload,
-    rendered: renderWithModelSelection(renderReviewResult(parsed, {
-      reviewLabel: reviewName,
-      targetLabel: context.target.label,
-      reasoningSummary: result.reasoningSummary
-    }), result.selection),
+    rendered: renderWithModelSelection(rendered, result.selection),
     summary: parsed.parsed?.summary ?? parsed.parseError ?? firstMeaningfulLine(result.finalMessage, `${reviewName} finished.`),
     jobTitle: `Codex ${reviewName}`,
     jobClass: "review",

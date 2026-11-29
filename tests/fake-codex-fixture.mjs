@@ -494,6 +494,7 @@ rl.on("line", (line) => {
 	          effort: message.params.effort ?? null,
 	          prompt
 	        };
+	        (state.turnStarts ??= []).push({ ...state.lastTurnStart, outputSchema: message.params.outputSchema ?? null });
 	        saveState(state);
 	        if (BEHAVIOR === "with-subagent-same-chunk") {
           heldOutput = JSON.stringify({ id: message.id, result: { turn: buildTurn(turnId) } }) + "\\n";
@@ -503,6 +504,14 @@ rl.on("line", (line) => {
             Object.assign(turn, { model: "gpt-6.2-sol", reasoningEffort: "high" });
           }
           send({ id: message.id, result: { turn } });
+        }
+
+        if (BEHAVIOR === "investigation-fails" && !message.params.outputSchema) {
+          send({
+            method: "turn/completed",
+            params: { threadId: thread.id, turn: buildTurn(turnId, "failed", { message: "Investigation dependency failed." }) }
+          });
+          break;
         }
 
         let payload = message.params.outputSchema && message.params.outputSchema.properties && message.params.outputSchema.properties.verdict

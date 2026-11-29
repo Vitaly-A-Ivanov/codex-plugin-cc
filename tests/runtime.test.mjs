@@ -656,7 +656,7 @@ test("review accepts the quoted raw argument style for built-in base-branch revi
   assert.match(result.stdout, /No material issues found/);
 });
 
-test("adversarial review renders structured findings over app-server turn/start", () => {
+test("adversarial review investigates once and renders the structured verdict from the same thread", () => {
   const repo = makeTempDir();
   const binDir = makeTempDir();
   installFakeCodex(binDir);
@@ -667,13 +667,56 @@ test("adversarial review renders structured findings over app-server turn/start"
   run("git", ["commit", "-m", "init"], { cwd: repo });
   fs.writeFileSync(path.join(repo, "src", "app.js"), "export const value = items[0].id;\n");
 
-  const result = run("node", [SCRIPT, "adversarial-review"], {
-    cwd: repo,
-    env: buildEnv(binDir)
-  });
+  const result = run("node", [SCRIPT, "adversarial-review"], { cwd: repo, env: buildEnv(binDir) });
 
-  assert.equal(result.status, 0);
-  assert.match(result.stdout, /Missing empty-state guard/);
+  assert.equal(result.status, 0, result.stderr);
+  const state = JSON.parse(fs.readFileSync(path.join(binDir, "fake-codex-state.json"), "utf8"));
+  assert.equal(state.lastThreadStartParams.sandbox, "read-only");
+  assert.equal(state.lastThreadStartParams.approvalPolicy, "never");
+  assert.equal(state.turnStarts.length, 2);
+  assert.equal(state.threads.length, 1);
+  const [investigation, verdict] = state.turnStarts;
+  assert.equal(investigation.threadId, verdict.threadId);
+  assert.notEqual(investigation.turnId, verdict.turnId);
+  assert.equal(investigation.outputSchema, null);
+  const expectedSchema = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, "schemas", "review-output.schema.json"), "utf8"));
+  assert.deepEqual(verdict.outputSchema, expectedSchema);
+  assert.equal(result.stdout, [
+    "Model: gpt-5.4",
+    "# Codex Adversarial Review",
+    "",
+    "Target: working tree diff",
+    "Verdict: needs-attention",
+    "",
+    "One adversarial concern surfaced.",
+    "",
+    "Findings:",
+    "- [high] Missing empty-state guard (src/app.js:4-6)",
+    "  The change assumes data is always present.",
+    "  Recommendation: Handle empty collections before indexing.",
+    "",
+    "Next steps:",
+    "- Add an empty-state test.",
+    ""
+  ].join("\n"));
+});
+
+test("adversarial review reports an investigation failure without requesting a verdict", () => {
+  const repo = makeTempDir();
+  const binDir = makeTempDir();
+  installFakeCodex(binDir, "investigation-fails");
+  initGitRepo(repo);
+  run("git", ["commit", "--allow-empty", "-m", "init"], { cwd: repo });
+  fs.writeFileSync(path.join(repo, "example.txt"), "change\n");
+
+  const result = run("node", [SCRIPT, "adversarial-review"], { cwd: repo, env: buildEnv(binDir) });
+
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /Investigation dependency failed/);
+  assert.doesNotMatch(result.stdout, /Verdict:/);
+  const state = JSON.parse(fs.readFileSync(path.join(binDir, "fake-codex-state.json"), "utf8"));
+  assert.equal(state.turnStarts.length, 1);
+  assert.equal(state.turnStarts[0].outputSchema, null);
 });
 
 test("adversarial review accepts the same base-branch targeting as review", () => {
@@ -719,9 +762,9 @@ test("adversarial review asks Codex to inspect larger diffs itself", () => {
 
   assert.equal(result.status, 0, result.stderr);
   const state = JSON.parse(fs.readFileSync(path.join(binDir, "fake-codex-state.json"), "utf8"));
-  assert.match(state.lastTurnStart.prompt, /lightweight summary/i);
-  assert.match(state.lastTurnStart.prompt, /read-only git commands/i);
-  assert.doesNotMatch(state.lastTurnStart.prompt, /PROMPT_SELF_COLLECT_[ABC]/);
+  assert.match(state.turnStarts[0].prompt, /lightweight summary/i);
+  assert.match(state.turnStarts[0].prompt, /read-only git commands/i);
+  assert.doesNotMatch(state.turnStarts[0].prompt, /PROMPT_SELF_COLLECT_[ABC]/);
 });
 
 test("review includes reasoning output when the app server returns it", () => {

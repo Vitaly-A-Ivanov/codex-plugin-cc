@@ -67,7 +67,7 @@ test("adversarial review preserves options mentioned in focus text", (t) => {
   const focus = "check handling of --model x and --scope staged";
   const result = command("adversarial-review", "--scope", "working-tree", ...focus.split(" "));
   assert.equal(result.status, 0, result.stderr);
-  assert.ok(fakeState().lastTurnStart.prompt.includes(focus));
+  assert.ok(fakeState().turnStarts[0].prompt.includes(focus));
 });
 
 test("help inside a raw prompt prints usage before starting a job", (t) => {

@@ -23,6 +23,7 @@
  *   selection: ModelSelection,
  *   completed: boolean,
  *   finalAnswerSeen: boolean,
+ *   requireCompletion: boolean,
  *   pendingCollaborations: Set<string>,
  *   activeSubagentTurns: Set<string>,
  *   completionTimer: ReturnType<typeof setTimeout> | null,
@@ -345,6 +346,7 @@ function createTurnCaptureState(threadId, options = {}) {
     selection: { ...options.selection },
     completed: false,
     finalAnswerSeen: false,
+    requireCompletion: Boolean(options.requireCompletion),
     pendingCollaborations: new Set(),
     activeSubagentTurns: new Set(),
     completionTimer: null,
@@ -396,7 +398,7 @@ function completeTurn(state, turn = null, options = {}) {
 }
 
 function scheduleInferredCompletion(state) {
-  if (state.completed || state.finalTurn || !state.finalAnswerSeen) {
+  if (state.requireCompletion || state.completed || state.finalTurn || !state.finalAnswerSeen) {
     return;
   }
 
@@ -638,7 +640,7 @@ async function captureTurn(client, threadId, startRequest, options = {}) {
 
     await Promise.race([state.completion, client.exitPromise]);
     if (!state.completed) {
-      if (!state.finalAnswerSeen) {
+      if (state.requireCompletion || !state.finalAnswerSeen) {
         const detail = client.exitError?.message;
         throw new Error(`Codex app-server disconnected before the turn completed.${detail ? ` ${detail}` : ""}`);
       }
@@ -1226,19 +1228,32 @@ export async function runAppServerTurn(cwd, options = {}) {
       throw new Error("A prompt is required for this Codex run.");
     }
 
-    const turnState = await captureTurn(
+    const runTurn = (text, outputSchema, captureOptions) => captureTurn(
       client,
       threadId,
       () =>
         client.request("turn/start", {
           threadId,
-          input: buildTurnInput(prompt),
+          input: buildTurnInput(text),
           model: options.model ?? null,
           effort: options.effort ?? null,
-          outputSchema: options.outputSchema ?? null
+          outputSchema
         }),
-      { onProgress, selection }
+      { onProgress, ...captureOptions }
     );
+
+    let investigation;
+    if (options.investigationPrompt) {
+      emitProgress(onProgress, "Investigating the review target.", "investigating");
+      investigation = await runTurn(options.investigationPrompt.trim(), null, { selection, requireCompletion: true });
+    }
+    const investigationFailed = Boolean(investigation && buildResultStatus(investigation) !== 0);
+    if (investigation && !investigationFailed) {
+      emitProgress(onProgress, "Investigation complete. Requesting the review verdict.", "finalizing");
+    }
+    const turnState = investigationFailed
+      ? investigation
+      : await runTurn(prompt, options.outputSchema ?? null, { selection: investigation?.selection ?? selection });
 
     return {
       status: buildResultStatus(turnState),
@@ -1248,7 +1263,8 @@ export async function runAppServerTurn(cwd, options = {}) {
       finalMessage: turnState.lastAgentMessage,
       reasoningSummary: turnState.reasoningSummary,
       turn: turnState.finalTurn,
-      error: turnState.error,
+      error: turnState.error ?? turnState.finalTurn?.error,
+      ...(investigationFailed ? { investigationFailed } : {}),
       stderr: cleanCodexStderr(client.stderr),
       fileChanges: turnState.fileChanges,
       touchedFiles: collectTouchedFiles(turnState.fileChanges),

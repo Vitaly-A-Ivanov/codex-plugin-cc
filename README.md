@@ -122,7 +122,7 @@ Examples:
 /codex:adversarial-review --background look for race conditions and question the chosen approach
 ```
 
-This command is read-only. It does not fix code.
+Codex first investigates in a read-only turn, then gives the verdict and findings in a second turn on the same thread. If the investigation fails, the command reports the error.
 
 ### `/codex:review-plan`
 
