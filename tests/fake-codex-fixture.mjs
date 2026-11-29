@@ -528,6 +528,24 @@ rl.on("line", (line) => {
         let payload = message.params.outputSchema && message.params.outputSchema.properties && message.params.outputSchema.properties.verdict
           ? structuredReviewPayload(prompt)
           : taskPayload(prompt, thread.name && thread.name.startsWith("Codex Companion Task") && prompt.includes("Continue from the current thread state"));
+        if (message.params.outputSchema && BEHAVIOR.startsWith("verdict-")) {
+          payload = JSON.stringify({ verdict: "approve", summary: "Looks good.", findings: [], next_steps: [] });
+          if (BEHAVIOR.endsWith("fenced")) {
+            const fence = String.fromCharCode(96).repeat(3);
+            payload = [fence + "json", payload, fence].join(String.fromCharCode(10));
+          }
+          if (BEHAVIOR.startsWith("verdict-fails")) {
+            send({
+              method: "item/completed",
+              params: { threadId: thread.id, turnId, item: { type: "agentMessage", id: "verdict", text: payload, phase: "final_answer" } }
+            });
+            send({
+              method: "turn/completed",
+              params: { threadId: thread.id, turn: buildTurn(turnId, "failed", { message: "Verdict dependency failed." }) }
+            });
+            break;
+          }
+        }
         if (BEHAVIOR === "echo-browser-token") {
           const browser = state.lastThreadStartParams.config?.["mcp_servers.playwright"];
           payload += "\\nBrowser diagnostic: " + (browser?.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN ?? "unconfigured");

@@ -212,6 +212,24 @@ test("native and adversarial reviews show the server's model and effort", (t) =>
   }
 });
 
+for (const behavior of ["verdict-fails", "verdict-fenced", "verdict-fails-fenced"]) {
+  test(`adversarial review handles ${behavior}`, (t) => {
+    const { repo, command, fakeState } = setUp(t, behavior);
+    makeReviewableChange(repo);
+    const result = command("adversarial-review");
+    assert.equal(fakeState().turnStarts.length, 2);
+    if (behavior === "verdict-fenced") {
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /Verdict: approve/);
+    } else {
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stdout, /review failed/i);
+      assert.match(result.stdout, /Verdict dependency failed/);
+      assert.doesNotMatch(result.stdout, /approve/i);
+    }
+  });
+}
+
 test("task omits the model line when both fields are unavailable", (t) => {
   const { command, repo } = setUp(t, "missing-selection");
   const task = command("task", "first chat");

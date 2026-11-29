@@ -462,11 +462,13 @@ async function executeReviewRun(request) {
     jobId: request.jobId,
     onProgress: request.onProgress
   });
-  const failureMessage = result.error?.message || result.stderr ||
-    `Investigation turn ${result.turn?.status ?? "failed"}.`;
+  const failureMessage = result.status === 0 ? undefined : (
+    result.error?.message?.trim() || result.stderr?.trim() ||
+    `${result.investigationFailed ? "Investigation" : "Verdict"} turn ended with status ${result.turn?.status ?? "failed"}.`
+  );
   const parsed = parseStructuredOutput(result.investigationFailed ? "" : result.finalMessage, {
     status: result.status,
-    failureMessage: result.investigationFailed ? failureMessage : result.error?.message ?? result.stderr
+    failureMessage
   });
   const payload = {
     review: reviewName,

@@ -1300,18 +1300,23 @@ export function buildPersistentTaskThreadName(prompt) {
 }
 
 export function parseStructuredOutput(rawOutput, fallback = {}) {
-  if (!rawOutput) {
+  const failed = typeof fallback.status === "number" && fallback.status !== 0;
+  if (failed || !rawOutput) {
     return {
       parsed: null,
-      parseError: fallback.failureMessage ?? "Codex did not return a final structured message.",
+      parseError: fallback.failureMessage || (failed
+        ? `Codex run failed with status ${fallback.status}.`
+        : "Codex did not return a final structured message."),
       rawOutput: rawOutput ?? "",
       ...fallback
     };
   }
 
   try {
+    const trimmed = rawOutput.trim();
+    const fenced = /^```[A-Za-z0-9_+-]*[ \t]*\r?\n([\s\S]*?)\r?\n```$/.exec(trimmed);
     return {
-      parsed: JSON.parse(rawOutput),
+      parsed: JSON.parse(fenced?.[1] ?? trimmed),
       parseError: null,
       rawOutput,
       ...fallback

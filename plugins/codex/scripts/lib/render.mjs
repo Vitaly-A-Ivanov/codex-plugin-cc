@@ -243,15 +243,16 @@ export function renderSetupReport(report) {
 
 export function renderReviewResult(parsedResult, meta) {
   if (!parsedResult.parsed) {
+    const failed = typeof parsedResult.status === "number" && parsedResult.status !== 0;
     const lines = [
       `# Codex ${meta.reviewLabel}`,
       "",
-      "Codex did not return valid structured JSON.",
+      failed ? "Codex review failed before returning a final verdict." : "Codex did not return valid structured JSON.",
       "",
-      `- Parse error: ${parsedResult.parseError}`
+      `- ${failed ? "Runtime error" : "Parse error"}: ${parsedResult.parseError}`
     ];
 
-    if (parsedResult.rawOutput) {
+    if (!failed && parsedResult.rawOutput) {
       lines.push("", "Raw final message:", "", "```text", parsedResult.rawOutput, "```");
     }
 
