@@ -1,3 +1,5 @@
+import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -66,6 +68,56 @@ test("default branch names with special characters are passed to git literally",
   assert.match(context.content, /Branch Diff/);
   assert.equal(fs.existsSync(helperOutputPath), false);
 });
+
+for (const includeDiff of [true, false]) {
+  test(`branch review pins moving refs with includeDiff=${includeDiff}`, (t) => {
+    const cwd = makeTempDir();
+    initGitRepo(cwd);
+    const originalSpawnSync = childProcess.spawnSync;
+    const git = (...args) => {
+      const result = originalSpawnSync("git", args, { cwd, encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout.trim();
+    };
+    git("commit", "--allow-empty", "-m", "base");
+    const base = git("rev-parse", "HEAD");
+    git("checkout", "-b", "feature");
+    fs.writeFileSync(path.join(cwd, "original.txt"), "original review content");
+    git("add", ".");
+    git("commit", "-m", "original change");
+    const head = git("rev-parse", "HEAD");
+    fs.writeFileSync(path.join(cwd, "new.txt"), "later review content");
+    git("add", ".");
+    const later = git("commit-tree", git("write-tree"), "-p", head, "-m", "later change");
+    const target = resolveReviewTarget(cwd, { base: "main" });
+    let moved = false;
+    t.after(() => {
+      childProcess.spawnSync = originalSpawnSync;
+      syncBuiltinESMExports();
+      fs.rmSync(cwd, { recursive: true, force: true });
+    });
+    childProcess.spawnSync = (command, args, options) => {
+      const result = originalSpawnSync(command, args, options);
+      if (command === "git" && args[0] === "merge-base" && !moved) {
+        git("update-ref", "refs/heads/feature", later);
+        git("update-ref", "refs/heads/main", head);
+        moved = true;
+      }
+      return result;
+    };
+    syncBuiltinESMExports();
+
+    const context = collectReviewContext(cwd, target, { includeDiff });
+
+    assert.equal(moved, true);
+    assert.deepEqual(context.changedFiles, ["original.txt"]);
+    assert.match(context.content, /original change/);
+    assert.doesNotMatch(context.content, /later change|new\.txt/);
+    assert.equal(context.comparison.commitRange, `${base}..${head}`);
+    assert.equal(context.comparison.reviewRange, `${base}...${head}`);
+    assert.match(context.collectionGuidance, new RegExp(`${head}:<path>`));
+  });
+}
 
 test("resolveReviewTarget honors explicit base overrides", () => {
   const cwd = makeTempDir();
