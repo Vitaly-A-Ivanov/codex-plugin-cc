@@ -168,31 +168,30 @@ for (const { behavior, flags, resumes, unsubscribes, fails } of [
   });
 }
 
-test("task and exact resume show the server's model and effort in output, status and stored results", (t) => {
+test("task and exact resume show the selection used by each turn", (t) => {
   const { command, fakeState, repo } = setUp(t, "reported-selection");
   const first = command("task", "--model", "gpt-5.4", "--effort", "medium", "first chat");
   assert.equal(first.status, 0, first.stderr);
-  const line = /^Model: gpt-6\.2-sol \(effort high\)$/m;
-  assert.match(first.stdout, line);
-  const threadId = fakeState().lastTurnStart.threadId;
-  const resume = command("task", "--resume-id", threadId, "follow up");
-  assert.equal(resume.status, 0, resume.stderr);
-  assert.match(resume.stdout, line);
-
-  for (const job of listJobs(repo)) {
-    assert.equal(job.resolvedModel, "gpt-6.2-sol");
-    assert.equal(job.resolvedEffort, "high");
-    for (const subcommand of ["status", "result"]) {
-      const result = command(subcommand, job.id);
-      assert.equal(result.status, 0, result.stderr);
-      assert.match(result.stdout, /^ *Model: gpt-6\.2-sol \(effort high\)$/m);
-    }
+  assert.match(first.stdout, /^Model: gpt-5\.4 \(effort medium\)$/m);
+  const turn = fakeState().lastTurnStart;
+  assert.equal(turn.effort, "medium");
+  const [job] = listJobs(repo);
+  assert.equal(job.resolvedModel, "gpt-5.4");
+  assert.equal(job.resolvedEffort, "medium");
+  for (const subcommand of ["status", "result"]) {
+    const result = command(subcommand, job.id);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^ *Model: gpt-5\.4 \(effort medium\)$/m);
   }
+
+  const resume = command("task", "--resume-id", turn.threadId, "follow up");
+  assert.equal(resume.status, 0, resume.stderr);
+  assert.match(resume.stdout, /^Model: gpt-6\.2-sol \(effort high\)$/m);
 });
 
-test("a turn's server-reported selection takes precedence over the thread's", (t) => {
+test("a turn's server-reported selection takes precedence over the requested selection", (t) => {
   const { command, repo } = setUp(t, "reported-turn-selection");
-  const result = command("task", "first chat");
+  const result = command("task", "--model", "gpt-5.4", "--effort", "medium", "first chat");
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /^Model: gpt-6\.2-sol \(effort high\)$/m);
   assert.equal(listJobs(repo)[0].resolvedModel, "gpt-6.2-sol");
@@ -213,9 +212,9 @@ test("native and adversarial reviews show the server's model and effort", (t) =>
   }
 });
 
-test("task omits the model line when Codex omits both fields", (t) => {
+test("task omits the model line when both fields are unavailable", (t) => {
   const { command, repo } = setUp(t, "missing-selection");
-  const task = command("task", "--model", "gpt-5.4", "--effort", "medium", "first chat");
+  const task = command("task", "first chat");
   assert.equal(task.status, 0, task.stderr);
   const [job] = listJobs(repo);
   for (const result of [task, command("status", job.id), command("result", job.id)]) {

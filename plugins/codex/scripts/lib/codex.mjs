@@ -1217,7 +1217,8 @@ export async function runAppServerTurn(cwd, options = {}) {
     }
 
     const threadId = thread.thread.id;
-    const selection = readModelSelection(thread);
+    const turnSelection = { model: options.model ?? null, effort: options.effort ?? null };
+    const selection = { ...readModelSelection(thread), ...readModelSelection(turnSelection) };
     emitProgress(onProgress, `Thread ready (${threadId}).`, "starting", {
       threadId,
       selection
@@ -1235,8 +1236,7 @@ export async function runAppServerTurn(cwd, options = {}) {
         client.request("turn/start", {
           threadId,
           input: buildTurnInput(text),
-          model: options.model ?? null,
-          effort: options.effort ?? null,
+          ...turnSelection,
           outputSchema
         }),
       { onProgress, ...captureOptions }
@@ -1253,7 +1253,7 @@ export async function runAppServerTurn(cwd, options = {}) {
     }
     const turnState = investigationFailed
       ? investigation
-      : await runTurn(prompt, options.outputSchema ?? null, { selection: investigation?.selection ?? selection });
+      : await runTurn(prompt, options.outputSchema ?? null, { selection });
 
     return {
       status: buildResultStatus(turnState),
