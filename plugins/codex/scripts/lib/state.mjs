@@ -189,10 +189,14 @@ export function generateJobId(prefix = "job") {
   return `${prefix}-${Date.now().toString(36)}-${random}`;
 }
 
-export function upsertJob(cwd, jobPatch) {
+export function upsertJob(cwd, jobPatch, { preserveCancelled = false, writeStoredJob } = {}) {
   return updateState(cwd, (state) => {
     const timestamp = nowIso();
     const existingIndex = state.jobs.findIndex((job) => job.id === jobPatch.id);
+    if (preserveCancelled && state.jobs[existingIndex]?.status === "cancelled") {
+      return;
+    }
+    writeStoredJob?.();
     if (existingIndex === -1) {
       state.jobs.unshift({
         createdAt: timestamp,

@@ -198,7 +198,7 @@ function settleExitedWorker(workspaceRoot, job) {
     // The worker writes its result before updating the index.
     const { status, phase, completedAt, errorMessage, threadId, turnId } = stored;
     const patch = { id: job.id, status, phase, completedAt, errorMessage, threadId, turnId, pid: null };
-    upsertJob(workspaceRoot, patch);
+    upsertJob(workspaceRoot, patch, { preserveCancelled: true });
     return { ...job, ...patch };
   }
   const patch = {
@@ -209,8 +209,10 @@ function settleExitedWorker(workspaceRoot, job) {
     errorMessage: `Codex worker process ${job.pid} exited before saving a result.`,
     pid: null
   };
-  writeJobFile(workspaceRoot, job.id, { ...job, ...stored, ...patch });
-  upsertJob(workspaceRoot, patch);
+  upsertJob(workspaceRoot, patch, {
+    preserveCancelled: true,
+    writeStoredJob: () => writeJobFile(workspaceRoot, job.id, { ...job, ...stored, ...patch })
+  });
   return { ...job, ...patch };
 }
 

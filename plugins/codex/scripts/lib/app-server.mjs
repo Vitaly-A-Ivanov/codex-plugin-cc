@@ -272,6 +272,12 @@ class SpawnedCodexAppServerClient extends AppServerClientBase {
     await this.exitPromise;
   }
 
+  abort(error) {
+    this.closed = true;
+    this.handleExit(error);
+    this.proc?.kill("SIGKILL");
+  }
+
   sendMessage(message) {
     const line = `${JSON.stringify(message)}\n`;
     const stdin = this.proc?.stdin;
@@ -299,9 +305,7 @@ class BrokerCodexAppServerClient extends AppServerClientBase {
         this.handleChunk(chunk);
       });
       this.socket.on("error", (error) => {
-        if (!this.exitResolved) {
-          reject(error);
-        }
+        reject(error);
         this.handleExit(error);
       });
       this.socket.on("close", () => {
@@ -327,6 +331,12 @@ class BrokerCodexAppServerClient extends AppServerClientBase {
       this.socket.end();
     }
     await this.exitPromise;
+  }
+
+  abort(error) {
+    this.closed = true;
+    this.handleExit(error);
+    this.socket?.destroy(error);
   }
 
   sendMessage(message) {
@@ -358,7 +368,19 @@ export class CodexAppServerClient {
     const client = brokerEndpoint
       ? new BrokerCodexAppServerClient(cwd, { ...options, brokerEndpoint })
       : new SpawnedCodexAppServerClient(cwd, options);
-    await client.initialize();
-    return client;
+    const { signal } = options;
+    signal?.throwIfAborted();
+    const abort = () => client.abort(signal.reason);
+    if (signal) {
+      signal.addEventListener("abort", abort, { once: true });
+      void client.exitPromise.then(() => signal.removeEventListener("abort", abort));
+    }
+    try {
+      await client.initialize();
+      return client;
+    } catch (error) {
+      if (signal && !signal.aborted) client.abort(error);
+      throw error;
+    }
   }
 }

@@ -218,7 +218,7 @@ Examples:
 
 ### `/codex:cancel`
 
-Cancels an active background Codex job.
+Cancels an active background Codex job. The command reports cancellation after Codex confirms the interrupt or the worker process has exited. If neither can be confirmed, the command fails and shows the Codex chat link when available.
 
 Examples:
 

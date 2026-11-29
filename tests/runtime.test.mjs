@@ -2120,12 +2120,19 @@ test("cancel stops an active background job and marks it cancelled", async (t) =
     "utf8"
   );
 
-  const cancelResult = run("node", [SCRIPT, "cancel", "task-live", "--json"], {
-    cwd: workspace
+  const cancel = spawn(process.execPath, [SCRIPT, "cancel", "task-live", "--json"], {
+    cwd: workspace,
+    env: testEnv(),
+    stdio: ["ignore", "pipe", "pipe"]
   });
+  let stdout = "";
+  let stderr = "";
+  cancel.stdout.on("data", (chunk) => { stdout += chunk; });
+  cancel.stderr.on("data", (chunk) => { stderr += chunk; });
+  const [status] = await once(cancel, "close");
 
-  assert.equal(cancelResult.status, 0, cancelResult.stderr);
-  assert.equal(JSON.parse(cancelResult.stdout).status, "cancelled");
+  assert.equal(status, 0, stderr);
+  assert.equal(JSON.parse(stdout).status, "cancelled");
 
   await waitFor(() => {
     try {
@@ -2145,6 +2152,37 @@ test("cancel stops an active background job and marks it cancelled", async (t) =
   assert.equal(stored.status, "cancelled");
   assert.match(fs.readFileSync(logFile, "utf8"), /Cancelled by user/);
 });
+
+for (const behavior of ["interrupt-fails", "interrupt-stalls"]) {
+  test(`cancel leaves a live worker's job unchanged when Codex uses ${behavior}`, {
+    skip: process.platform === "win32"
+  }, async (t) => {
+    const repo = makeTempDir();
+    const binDir = makeTempDir();
+    installFakeCodex(binDir, behavior);
+    const worker = spawn(process.execPath, ["-e",
+      'process.on("SIGTERM", () => {}); console.log("ready"); setInterval(() => {}, 1000)'], {
+      cwd: repo, detached: true, stdio: ["ignore", "pipe", "ignore"]
+    });
+    t.after(() => worker.kill("SIGKILL"));
+    await once(worker.stdout, "data");
+
+    const job = { id: "task-live", status: "running", pid: worker.pid, threadId: "thr_live", turnId: "turn_live" };
+    upsertJob(repo, job);
+    writeJobFile(repo, job.id, job);
+    const before = listJobs(repo)[0];
+    const result = run("node", [SCRIPT, "cancel", job.id, "--json"], {
+      cwd: repo, env: buildEnv(binDir), timeout: 15000
+    });
+
+    assert.equal(result.status, 1, result.error?.message ?? result.stderr);
+    assert.match(result.stderr, /Codex may still be running/);
+    assert.match(result.stderr, /codex:\/\/threads\/thr_live/);
+    assert.deepEqual(listJobs(repo)[0], before);
+    assert.deepEqual(readJobFile(resolveJobFile(repo, job.id)), job);
+    assert.doesNotThrow(() => process.kill(worker.pid, 0));
+  });
+}
 
 test("cancel without a job id ignores active jobs from other Claude sessions", () => {
   const workspace = makeTempDir();
@@ -2201,7 +2239,9 @@ test("cancel without a job id ignores active jobs from other Claude sessions", (
   assert.equal(state.jobs[0].status, "running");
 });
 
-test("cancel with a job id can still target an active job from another Claude session", () => {
+test("cancel with a job id can still target an active job from another Claude session", async () => {
+  const exited = spawn(process.execPath, ["-e", ""]);
+  await once(exited, "exit");
   const workspace = makeTempDir();
   const stateDir = resolveStateDir(workspace);
   const jobsDir = path.join(stateDir, "jobs");
@@ -2218,6 +2258,7 @@ test("cancel with a job id can still target an active job from another Claude se
         jobs: [
           {
             id: "task-other",
+            pid: exited.pid,
             status: "running",
             title: "Codex Task",
             jobClass: "task",

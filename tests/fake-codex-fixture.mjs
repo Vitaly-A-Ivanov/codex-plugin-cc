@@ -713,6 +713,10 @@ rl.on("line", (line) => {
 	          turnId: message.params.turnId
 	        };
 	        saveState(state);
+	        if (BEHAVIOR === "interrupt-fails") {
+	          throw new Error("interrupt failed in fake Codex");
+	        }
+	        if (BEHAVIOR === "interrupt-stalls") break;
 	        const pending = interruptibleTurns.get(message.params.turnId);
 	        if (pending) {
 	          clearTimeout(pending.timer);

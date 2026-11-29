@@ -1062,9 +1062,10 @@ export async function interruptAppServerTurn(cwd, { threadId, turnId }) {
     };
   }
 
+  const signal = AbortSignal.timeout(10_000);
   let client = null;
   try {
-    client = await CodexAppServerClient.connect(cwd, { reuseExistingBroker: true });
+    client = await CodexAppServerClient.connect(cwd, { reuseExistingBroker: true, signal });
     await client.request("turn/interrupt", { threadId, turnId });
     return {
       attempted: true,
@@ -1077,7 +1078,7 @@ export async function interruptAppServerTurn(cwd, { threadId, turnId }) {
       attempted: true,
       interrupted: false,
       transport: client?.transport ?? null,
-      detail: error instanceof Error ? error.message : String(error)
+      detail: signal.aborted ? "Timed out after 10 seconds." : error instanceof Error ? error.message : String(error)
     };
   } finally {
     await client?.close().catch(() => {});

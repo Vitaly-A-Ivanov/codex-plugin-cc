@@ -28,7 +28,7 @@ import { resolveClaudeSessionPath } from "./lib/claude-session-transfer.mjs";
 import { listSupportedEfforts } from "./lib/efforts.mjs";
 import { readStdinIfPiped } from "./lib/fs.mjs";
 import { collectReviewContext, ensureGitRepository, resolveReviewTarget } from "./lib/git.mjs";
-import { binaryAvailable, terminateProcessTree } from "./lib/process.mjs";
+import { binaryAvailable, getProcessLiveness, terminateProcessTree } from "./lib/process.mjs";
 import { loadPromptTemplate, interpolateTemplate } from "./lib/prompts.mjs";
 import { assertSubscriptionSignIn, readSignInMode } from "./lib/signin.mjs";
 import {
@@ -1099,32 +1099,52 @@ async function handleCancel(argv) {
     );
   }
 
-  terminateProcessTree(job.pid ?? Number.NaN);
-  appendLogLine(job.logFile, "Cancelled by user.");
+  const workerPid = existing.pid ?? job.pid;
+  let workerGone = getProcessLiveness(workerPid) === false;
+  if (!workerGone && Number.isInteger(workerPid) && workerPid > 0 && workerPid !== process.pid) {
+    try {
+      const termination = terminateProcessTree(workerPid);
+      if (termination.delivered && !interrupt.interrupted) {
+        const deadline = Date.now() + 1000;
+        while (getProcessLiveness(workerPid) === true && Date.now() < deadline) {
+          await sleep(50);
+        }
+      }
+    } catch (error) {
+      appendLogLine(job.logFile, `Could not stop the worker: ${error.message}`);
+    }
+    workerGone = getProcessLiveness(workerPid) === false;
+  }
+
+  if (!interrupt.interrupted && !workerGone) {
+    const link = threadId ? ` Open codex://threads/${threadId} to check the turn.` : "";
+    throw new Error(`Could not confirm cancellation of ${job.id}. Codex may still be running.${link}`);
+  }
 
   const completedAt = nowIso();
-  const nextJob = {
-    ...job,
-    status: "cancelled",
-    phase: "cancelled",
-    pid: null,
-    completedAt,
-    errorMessage: "Cancelled by user."
-  };
-
-  writeJobFile(workspaceRoot, job.id, {
-    ...existing,
-    ...nextJob,
-    cancelledAt: completedAt
+  let nextJob;
+  updateState(workspaceRoot, ({ jobs }) => {
+    const current = jobs.find(({ id }) => id === job.id) ?? job;
+    if (current.status === "completed") {
+      throw new Error(`Job ${job.id} already completed.`);
+    }
+    nextJob = {
+      ...current,
+      status: "cancelled",
+      phase: "cancelled",
+      pid: null,
+      completedAt,
+      updatedAt: completedAt,
+      errorMessage: "Cancelled by user."
+    };
+    writeJobFile(workspaceRoot, job.id, {
+      ...readStoredJob(workspaceRoot, job.id),
+      ...nextJob,
+      cancelledAt: completedAt
+    });
+    Object.assign(current, nextJob);
   });
-  upsertJob(workspaceRoot, {
-    id: job.id,
-    status: "cancelled",
-    phase: "cancelled",
-    pid: null,
-    errorMessage: "Cancelled by user.",
-    completedAt
-  });
+  appendLogLine(job.logFile, "Cancelled by user.");
 
   const payload = {
     jobId: job.id,

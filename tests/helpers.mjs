@@ -31,6 +31,7 @@ export function run(command, args, options = {}) {
     env: options.env ?? testEnv(),
     encoding: "utf8",
     input: options.input,
+    timeout: options.timeout,
     shell: options.shell ?? (process.platform === "win32" && !path.isAbsolute(command)),
     windowsHide: true
   });

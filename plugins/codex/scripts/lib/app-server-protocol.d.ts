@@ -56,6 +56,7 @@ export interface CodexAppServerClientOptions {
   brokerEndpoint?: string;
   disableBroker?: boolean;
   reuseExistingBroker?: boolean;
+  signal?: AbortSignal;
 }
 
 export interface AppServerMethodMap {
