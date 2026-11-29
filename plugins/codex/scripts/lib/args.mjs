@@ -9,6 +9,11 @@ export function parseArgs(argv, config = {}) {
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
 
+    if (config.stopAtFirstPositional && (passthrough || !token.startsWith("-") || token === "-")) {
+      positionals.push(...(config.readPrompt ? [config.readPrompt(token, index)] : argv.slice(index)));
+      break;
+    }
+
     if (passthrough) {
       positionals.push(token);
       continue;
@@ -21,8 +26,11 @@ export function parseArgs(argv, config = {}) {
 
     if (!token.startsWith("-") || token === "-") {
       positionals.push(token);
-      passthrough = Boolean(config.stopAtFirstPositional);
       continue;
+    }
+
+    if (config.stopAtFirstPositional && (token === "--help" || token === "-h")) {
+      return { options, positionals, wantsHelp: true };
     }
 
     if (token.startsWith("--")) {
@@ -46,8 +54,8 @@ export function parseArgs(argv, config = {}) {
         continue;
       }
 
+      if (config.rejectUnknownOptions) throw new Error(`Unknown option: --${rawKey}`);
       positionals.push(token);
-      passthrough = Boolean(config.stopAtFirstPositional);
       continue;
     }
 
@@ -69,20 +77,21 @@ export function parseArgs(argv, config = {}) {
       continue;
     }
 
+    if (config.rejectUnknownOptions) throw new Error(`Unknown option: ${token}`);
     positionals.push(token);
-    passthrough = Boolean(config.stopAtFirstPositional);
   }
 
   return { options, positionals };
 }
 
-export function splitRawArgumentString(raw) {
+export function splitRawArgumentString(raw, tokenEnds) {
   const tokens = [];
   let current = "";
   let quote = null;
   let escaping = false;
 
-  for (const character of raw) {
+  for (let index = 0; index < raw.length; index += 1) {
+    const character = raw[index];
     if (escaping) {
       current += character;
       escaping = false;
@@ -111,6 +120,7 @@ export function splitRawArgumentString(raw) {
     if (/\s/.test(character)) {
       if (current) {
         tokens.push(current);
+        tokenEnds?.push(index);
         current = "";
       }
       continue;
@@ -125,6 +135,7 @@ export function splitRawArgumentString(raw) {
 
   if (current) {
     tokens.push(current);
+    tokenEnds?.push(raw.length);
   }
 
   return tokens;

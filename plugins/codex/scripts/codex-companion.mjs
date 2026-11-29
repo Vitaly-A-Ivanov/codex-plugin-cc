@@ -145,20 +145,24 @@ function normalizeReasoningEffort(effort, model) {
   return normalized;
 }
 
-function normalizeArgv(argv) {
+function normalizeArgv(argv, tokenEnds) {
   if (argv.length === 1) {
     const [raw] = argv;
     if (!raw || !raw.trim()) {
       return [];
     }
-    return splitRawArgumentString(raw);
+    return splitRawArgumentString(raw, tokenEnds);
   }
   return argv;
 }
 
 function parseCommandInput(argv, config = {}) {
-  return parseArgs(normalizeArgv(argv), {
+  const tokenEnds = [];
+  const tokens = normalizeArgv(argv, tokenEnds);
+  return parseArgs(tokens, {
     ...config,
+    rejectUnknownOptions: true,
+    readPrompt: tokenEnds.length ? (token, index) => token + argv[0].slice(tokenEnds[index]) : undefined,
     aliasMap: {
       C: "cwd",
       ...(config.aliasMap ?? {})
@@ -798,7 +802,7 @@ function enqueueBackgroundTask(cwd, job, request) {
 }
 
 async function handleReviewCommand(argv, config) {
-  const { options, positionals } = parseCommandInput(argv, {
+  const { options, positionals, wantsHelp } = parseCommandInput(argv, {
     valueOptions: ["base", "scope", "model", "cwd"],
     booleanOptions: ["json", "background", "wait", "no-browser"],
     stopAtFirstPositional: config.reviewName === "Adversarial Review",
@@ -806,6 +810,7 @@ async function handleReviewCommand(argv, config) {
       m: "model"
     }
   });
+  if (wantsHelp) return printUsage();
 
   const cwd = resolveCommandCwd(options);
   const workspaceRoot = resolveCommandWorkspace(options);
@@ -906,7 +911,7 @@ async function handlePlanReview(argv) {
 }
 
 async function handleTask(argv) {
-  const { options, positionals } = parseCommandInput(argv, {
+  const { options, positionals, wantsHelp } = parseCommandInput(argv, {
     valueOptions: ["model", "effort", "cwd", "prompt-file", "resume-id"],
     stopAtFirstPositional: true,
     booleanOptions: ["json", "read-only", "write", "resume-last", "resume", "fresh", "background", "in-app", "no-browser", "worktree"],
@@ -914,6 +919,7 @@ async function handleTask(argv) {
       m: "model"
     }
   });
+  if (wantsHelp) return printUsage();
 
   if (options.worktree) {
     const conflict = ["in-app", "resume-id", "resume-last", "resume", "read-only"].find((flag) => options[flag]);
@@ -1257,7 +1263,8 @@ async function handleCancel(argv) {
 async function main() {
   const args = process.argv.slice(2);
   const [subcommand, ...argv] = args;
-  const wantsHelp = normalizeArgv(argv).some((arg) => arg === "--help" || arg === "-h");
+  const acceptsPrompt = subcommand === "task" || subcommand === "adversarial-review";
+  const wantsHelp = !acceptsPrompt && normalizeArgv(argv).some((arg) => arg === "--help" || arg === "-h");
   if (!subcommand || ["help", "--help", "-h"].includes(subcommand) || wantsHelp) {
     printUsage();
     return;

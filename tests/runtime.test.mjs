@@ -381,7 +381,7 @@ for (const { args, sandbox, prompt } of [
   });
 }
 
-for (const args of [["task", "--help"], ["task", "-h"], ["review", "--help"]]) {
+for (const args of [["task", "--help", "fix this"], ["task", "-h"], ["adversarial-review", "--help", "focus"], ["status", "task-id", "--help"]]) {
   test(`${args.join(" ")} prints usage without starting a thread`, () => {
     const repo = makeTempDir();
     const binDir = makeTempDir();
@@ -402,6 +402,34 @@ for (const args of [["task", "--help"], ["task", "-h"], ["review", "--help"]]) {
     assert.equal(state.appServerStarts ?? 0, 0);
   });
 }
+
+test("task keeps help flags and spacing inside the prompt", () => {
+  const repo = makeTempDir();
+  const binDir = makeTempDir();
+  installFakeCodex(binDir);
+  const prompt = 'fix the --help  output for "two words"\nthen check -h';
+
+  const result = run("node", [SCRIPT, "task", `--no-browser ${prompt}`], {
+    cwd: repo, env: buildEnv(binDir)
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stdout, /^Usage:/);
+  const state = JSON.parse(fs.readFileSync(path.join(binDir, "fake-codex-state.json"), "utf8"));
+  assert.equal(state.lastTurnStart.prompt, prompt);
+});
+
+test("task rejects an unknown flag before the prompt", () => {
+  const repo = makeTempDir();
+  const binDir = makeTempDir();
+  installFakeCodex(binDir);
+
+  const result = run("node", [SCRIPT, "task", "--wirte", "x"], { cwd: repo, env: buildEnv(binDir) });
+
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /Unknown option: --wirte/);
+  assert.equal(fs.existsSync(path.join(binDir, "fake-codex-state.json")), false);
+});
 
 test("task runs when the active provider does not require OpenAI login", () => {
   const repo = makeTempDir();

@@ -71,10 +71,10 @@ test("adversarial review preserves options mentioned in focus text", (t) => {
   assert.ok(fakeState().turnStarts[0].prompt.includes(focus));
 });
 
-test("help inside a raw prompt prints usage before starting a job", (t) => {
+test("help before a raw prompt prints usage before starting a job", (t) => {
   const { command, fakeState } = setUp(t);
   for (const flag of ["--help", "-h"]) {
-    const result = command("task", `explain ${flag} output`);
+    const result = command("task", `--no-browser ${flag} explain the output`);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /^Usage:/);
     assert.equal(fakeState(), null);
