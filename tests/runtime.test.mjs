@@ -1929,11 +1929,18 @@ test("status --wait times out cleanly when a job is still active", () => {
     cwd: workspace
   });
 
-  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.status, 1, result.stdout);
   const payload = JSON.parse(result.stdout);
   assert.equal(payload.job.id, "task-live");
   assert.equal(payload.job.status, "running");
   assert.equal(payload.waitTimedOut, true);
+  assert.equal(payload.timeoutMs, 25);
+
+  const text = run("node", [SCRIPT, "status", "task-live", "--wait", "--timeout-ms", "25"], {
+    cwd: workspace
+  });
+  assert.equal(text.status, 1, text.stdout);
+  assert.match(text.stdout, /wait timed out after 25 ms.*running/i);
 });
 
 test("result returns the stored output for the latest finished job by default", () => {

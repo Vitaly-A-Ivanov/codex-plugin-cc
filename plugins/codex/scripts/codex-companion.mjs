@@ -1119,7 +1119,8 @@ async function handleStatus(argv) {
           pollIntervalMs: options["poll-interval-ms"]
         })
       : buildSingleJobSnapshot(cwd, reference);
-    outputCommandResult(snapshot, renderJobStatusReport(snapshot.job), options.json);
+    if (snapshot.waitTimedOut) process.exitCode = 1;
+    outputCommandResult(snapshot, renderJobStatusReport(snapshot.job, snapshot), options.json);
     return;
   }
 
