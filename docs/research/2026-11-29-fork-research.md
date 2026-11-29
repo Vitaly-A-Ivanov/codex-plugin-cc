@@ -15,8 +15,8 @@ Date: 29 Nov 2026
   named fork and changes the named file). All 10 held. Statements about tests and maturity come from
   commit and file data, not from running the forks' code.
 - **Already in this fork:** four of the listed bug fixes were confirmed to apply here (app-server
-  disconnect, parallel state updates, Unicode line splitting, duplicate session settings) and are being
-  brought in on branch `vitaliy/fork-bugfixes`.
+  disconnect, parallel state updates, Unicode line splitting, duplicate session settings). They were
+  added on 29 Nov 2026 in commits `eab9311`, `692f275`, `bb4eee4` and `f64d097`.
 
 ---
 
