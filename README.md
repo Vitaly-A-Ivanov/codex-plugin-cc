@@ -5,6 +5,15 @@ Use Codex from inside Claude Code for code reviews or to delegate tasks to Codex
 This plugin is for Claude Code users who want an easy way to start using Codex from the workflow
 they already have.
 
+> [!NOTE]
+> This is a personal fork of [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc) for one Mac.
+> When Claude starts a Codex job, Codex should behave as it does in the Codex app: the permissions, model
+> and effort from `config.toml`, the newest installed Codex, a browser in your signed-in Chrome, and a chat
+> link you can open in the app. It accepts ChatGPT sign-in only. The design is in
+> [docs/superpowers/specs/2026-11-29-codex-app-parity-design.md](docs/superpowers/specs/2026-11-29-codex-app-parity-design.md),
+> and the fixes and ideas adopted from other forks and upstream pull requests are in
+> [docs/research/](docs/research/).
+
 <video src="./docs/plugin-demo.webm" controls muted playsinline autoplay></video>
 
 ## What You Get
@@ -17,9 +26,9 @@ they already have.
 
 ## Requirements
 
-- **ChatGPT subscription (incl. Free) or OpenAI API key.**
+- **ChatGPT subscription (incl. Free).** This fork refuses to run when Codex is signed in with an API key.
   - Usage will contribute to your Codex usage limits. [Learn more](https://developers.openai.com/codex/pricing).
-- **Node.js 18.18 or later**
+- **Node.js 18.18 or later** for the plugin. The optional Chrome browser (Playwright MCP) needs Node.js 20 or later.
 
 ## Install
 
@@ -28,6 +37,8 @@ Add the marketplace in Claude Code:
 ```bash
 /plugin marketplace add Vitaly-A-Ivanov/codex-plugin-cc
 ```
+
+To run the plugin straight from a local clone, so edits apply after `/reload-plugins`, add the clone's folder instead (for example `/plugin marketplace add ~/code/codex-plugin-cc`).
 
 Install the plugin (this fork uses the marketplace name `vitaliy-codex`, so uninstall the official `codex@openai-codex` first):
 
@@ -107,7 +118,7 @@ Runs a **steerable** review that questions the chosen implementation and design.
 It can be used to pressure-test assumptions, tradeoffs, failure modes, and whether a different approach would have been safer or simpler.
 
 It uses the same review target selection as `/codex:review`, including `--base <ref>` for branch review.
-Use `--effort <level>` before the focus text to set the reasoning effort for both turns. It accepts the same model-specific levels as `/codex:task`.
+Use `--effort <level>` before the focus text to set the reasoning effort for both turns. It accepts the same model-specific levels as `task`.
 It also supports `--wait` and `--background`. Unlike `/codex:review`, it can take extra focus text after the flags.
 
 Use it when you want:
@@ -163,7 +174,9 @@ Use it when you want Codex to:
 
 It supports `--background`, `--wait`, `--resume`, `--resume-id <thread-id>`, and `--fresh`. Without a resume or fresh flag, the plugin can offer to continue the latest rescue thread for this repo.
 
-Use `/codex:rescue --resume-id <thread-id>` or `task --resume-id <thread-id>` to continue a specific Codex chat. Copy the Codex session ID from a result or status report. The flag cannot be combined with `--resume`, `--resume-last`, `--fresh`, or `--in-app`. Put flags before the prompt.
+Use `/codex:rescue --resume-id <thread-id>` or `task --resume-id <thread-id>` to continue a specific Codex chat. Copy the Codex session ID from a result or status report. The flag cannot be combined with `--resume`, `--resume-last`, `--fresh`, or `--in-app`.
+
+Put all flags before the prompt. Everything from the first word of the prompt onward is sent to Codex as written, including text such as `--help` or `--model`. An unknown flag before the prompt, such as a typo, stops the command with `Unknown option: <flag>`. Use `--prompt-file <path>` for a long brief instead of typing it on the command line.
 
 Tasks use the sandbox and approval settings from Codex's `config.toml` by default. Use `task --read-only` in the companion CLI to prevent file changes in CLI jobs. The old `--write` option is accepted for compatibility and has no effect.
 
@@ -191,7 +204,8 @@ Ask Codex to redesign the database connection to be more resilient.
 
 **Notes:**
 
-- If you do not pass `--model` or `--effort`, Codex chooses its own defaults. Available effort levels depend on the model. Sol levels include `low`, `medium`, `high`, `xhigh`, `max`, and `ultra`.
+- If you do not pass `--model` or `--effort`, Codex uses the defaults from your `config.toml`. Available effort levels depend on the model. Sol levels include `low`, `medium`, `high`, `xhigh`, `max`, and `ultra`.
+- Task and review results show the model and effort that actually ran, for example `Model: gpt-6.2-sol (effort medium)`.
 - The plugin checks the local model cache for supported effort levels. When it has no list for the request, it forwards a lowercase word for Codex to validate.
 - if you say `spark`, the plugin maps that to `gpt-5.3-codex-spark`
 - follow-up rescue requests can continue the latest Codex task in the repo
@@ -225,7 +239,7 @@ The defaults are `--session-turns 30` and `--session-max-chars 49152`. The brief
 
 Use `/codex:rescue --worktree` or `task --worktree` to start a new task from the current Git `HEAD` on branch `codex/<jobId>`. Codex works and commits in `.worktrees/codex-<jobId>` under the starting checkout. The plugin adds `.worktrees/` to the repository's shared Git exclude file. The result shows the branch, worktree path, commits, and diff stat, and flags uncommitted changes.
 
-`list` shows this repository's worktree jobs, their commit counts since the starting commit, and whether they have uncommitted changes. `merge` merges into the branch checked out in the main checkout. It tries a fast-forward first, falls back to a merge commit when branches diverge, and aborts on conflicts. Both checkouts must be clean. After a successful merge, the plugin removes the worktree and its branch. `discard` removes both and requires `--force` when there are uncommitted changes.
+`list` shows this repository's worktree jobs, the branch each one will merge into, their commit counts since the starting commit, and whether they have uncommitted changes. `merge` merges back into the checkout the job started from, which can be a linked worktree. It refuses if that checkout no longer exists or now has a different branch checked out. It tries a fast-forward first, falls back to a merge commit when branches diverge, and aborts on conflicts. Both checkouts must be clean. After a successful merge, the plugin removes the worktree and its branch. `discard` removes both and requires `--force` when there are uncommitted changes.
 
 `--worktree` requires an existing Git commit. It cannot be combined with `--in-app`, `--read-only`, or resume flags. Automatic resume skips worktree tasks.
 
@@ -261,6 +275,10 @@ Use it to:
 - see the latest completed job
 - confirm whether a task is still running
 
+`/codex:status <job-id> --wait [--timeout-ms <ms>]` waits for the job to finish. If the wait times out, the command says so and exits with an error.
+
+Background jobs keep running when the Claude session that started them ends, and any session in the same folder can check them.
+
 ### `/codex:result`
 
 Shows the final stored Codex output for a finished job.
@@ -286,14 +304,18 @@ Examples:
 
 ### `/codex:setup`
 
-Checks whether Codex is installed and authenticated.
+Checks whether Codex is installed and signed in with ChatGPT, and shows which Codex program the plugin will use.
 If Codex is missing and npm is available, it can offer to install Codex for you.
+
+Setup also lists every running plugin broker on the Mac (the background process that runs jobs for one folder), with its age, folder and Codex version. Run `/codex:setup --stop-stale` to stop brokers that have no job running.
 
 You can also use `/codex:setup` to manage the optional review gate.
 
 #### Connecting Chrome
 
 Install a pinned version of Playwright MCP and the Playwright browser extension in Chrome. Save the extension token in a file outside the repository and set the file permissions to `0600`. Give setup the path to the installed executable and the path to that file.
+
+On macOS, pass `--executable-path "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"` to Playwright MCP, for example in a small wrapper script that you give setup as the browser command. macOS blocks processes started from Claude from reading Chrome's profile folder, and without this flag Playwright reports the extension as not installed. With a token, the extension gives Codex a new tab in the last-used Chrome profile that has the extension.
 
 ```bash
 /codex:setup --browser-command /path/to/playwright-mcp --browser-token-file /path/to/private-token-file
@@ -347,7 +369,11 @@ Then check in with:
 
 ## Codex Integration
 
-The Codex plugin wraps the [Codex app server](https://developers.openai.com/codex/app-server). It uses the global `codex` binary installed in your environment and [applies the same configuration](https://developers.openai.com/codex/config-basic).
+The Codex plugin wraps the [Codex app server](https://developers.openai.com/codex/app-server) and [applies the same configuration](https://developers.openai.com/codex/config-basic).
+
+It runs the newest Codex it finds among the ChatGPT app's bundled Codex, `~/.local/bin/codex` and `codex` on `PATH`, so after `codex update` the next job uses the new version. Set `CODEX_COMPANION_CODEX_BIN` to pin one program. Every Codex process it starts has `OPENAI_API_KEY`, `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN` removed, and jobs refuse to start unless Codex is signed in with ChatGPT.
+
+Jobs share one background broker per folder. A broker stops after 30 minutes with no job (`CODEX_COMPANION_BROKER_IDLE_MS`), never while a job is running, and is replaced when the Codex version changes. Requests that Codex should answer quickly time out after 120 seconds (`CODEX_COMPANION_REQUEST_TIMEOUT_MS`); a running turn has no time limit.
 
 ### Common Configurations
 
@@ -376,7 +402,7 @@ Open the chat link in a task result to continue in the Codex app. If the app say
 
 If you are already signed into Codex on this machine, that account should work immediately here too. This plugin uses your local Codex CLI authentication.
 
-If you only use Claude Code today and have not used Codex yet, you will also need to sign in to Codex with either a ChatGPT account or an API key. [Codex is available with your ChatGPT subscription](https://developers.openai.com/codex/pricing/), and [`codex login`](https://developers.openai.com/codex/cli/reference/#codex-login) supports both ChatGPT and API key sign-in. Run `/codex:setup` to check whether Codex is ready, and use `!codex login` if it is not.
+If you only use Claude Code today and have not used Codex yet, you will also need to sign in to Codex with a ChatGPT account. [Codex is available with your ChatGPT subscription](https://developers.openai.com/codex/pricing/). Run `/codex:setup` to check whether Codex is ready, and run `!codex login` yourself and choose ChatGPT sign-in if it is not. This fork never signs Codex in for you.
 
 ### Does the plugin use a separate Codex runtime?
 
@@ -392,8 +418,8 @@ That means:
 
 Yes. If you already use Codex, the plugin picks up the same [configuration](#common-configurations).
 
-### Can I keep using my current API key or base URL setup?
+### Can I use an API key instead of ChatGPT sign-in?
 
-Yes. Because the plugin uses your local Codex CLI, your existing sign-in method and config still apply.
+No. This fork runs Codex on a ChatGPT subscription only. It removes API key variables from every Codex process it starts and refuses to run if Codex reports API key sign-in. Use the official plugin if you need API key billing.
 
-If you need to point the built-in OpenAI provider at a different endpoint, set `openai_base_url` in your [Codex config](https://developers.openai.com/codex/config-advanced/#config-and-state-locations).
+Other config, such as `openai_base_url` in your [Codex config](https://developers.openai.com/codex/config-advanced/#config-and-state-locations), still applies.
