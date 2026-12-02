@@ -2,6 +2,8 @@
 
 Use Codex from inside Claude Code for code reviews or to delegate tasks to Codex.
 
+![Claude sends a task through a plugin on a Mac mini. Codex works on it and sends back a checkmark.](docs/claude-codex.webp)
+
 This plugin is for Claude Code users who want an easy way to start using Codex from the workflow
 they already have.
 
